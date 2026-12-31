@@ -1,0 +1,6 @@
+{
+  "name": "Easy player",
+  "description": "Classic black-and-white Android video player with red accents, glassy popups, HW/SW decoding, hold-to-speed gesture control with lock, audio/subtitle sync, equalizer, and video enhancer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
