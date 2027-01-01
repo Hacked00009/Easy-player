@@ -26,6 +26,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.example.data.DecoderMode
 import com.example.data.EnhancerSettings
 import com.example.data.TrackOption
@@ -130,6 +132,14 @@ class EasyPlayerEngine(private val context: Context) {
                 .setExceedAudioConstraintsIfNecessary(true)
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .setExceedVideoConstraintsIfNecessary(true)
+                .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                .setAllowAudioMixedSampleRateAdaptiveness(true)
+                .setAllowAudioMixedChannelCountAdaptiveness(true)
+                .setAllowAudioNonSeamlessAdaptiveness(true)
+                .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setSelectUndeterminedTextLanguage(true)
+                .setIgnoredTextSelectionFlags(0)
                 .build()
         }
         trackSelector = tSelector
@@ -138,15 +148,24 @@ class EasyPlayerEngine(private val context: Context) {
             .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
             .build()
 
+        val subtitleParserFactory = DefaultSubtitleParserFactory()
         val extractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+            )
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .experimentalSetTextTrackTranscodingEnabled(true)
+
+        val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context, extractorsFactory)
+            .setSubtitleParserFactory(subtitleParserFactory)
+            .experimentalParseSubtitlesDuringExtraction(true)
 
         return ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(tSelector)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(
-                androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context, extractorsFactory)
-            )
+            .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -163,6 +182,8 @@ class EasyPlayerEngine(private val context: Context) {
         title: String,
         startPositionMs: Long,
         externalSubtitleUri: String? = null,
+        externalSubtitleLabel: String? = null,
+        externalSubtitleLanguage: String? = null,
         autoPlay: Boolean = true,
         playbackSpeed: Float = 1.0f
     ) {
@@ -174,10 +195,14 @@ class EasyPlayerEngine(private val context: Context) {
         if (!externalSubtitleUri.isNullOrBlank()) {
             val subUri = Uri.parse(externalSubtitleUri)
             val mime = guessSubtitleMime(subUri)
+            val cleanLabel = externalSubtitleLabel?.takeIf { it.isNotBlank() } ?: "External Subtitle"
+            val resolvedLang = externalSubtitleLanguage?.takeIf { it.isNotBlank() }
+                ?: guessLanguageFromFilename(cleanLabel)
+                ?: "und"
             val subConfig = MediaItem.SubtitleConfiguration.Builder(subUri)
                 .setMimeType(mime)
-                .setLanguage("und")
-                .setLabel("External Subtitle")
+                .setLanguage(resolvedLang)
+                .setLabel(cleanLabel)
                 .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 .build()
             itemBuilder.setSubtitleConfigurations(listOf(subConfig))
@@ -235,12 +260,32 @@ class EasyPlayerEngine(private val context: Context) {
             if (group.type == type) {
                 for (i in 0 until group.length) {
                     val fmt = group.getTrackFormat(i)
-                    val lang = fmt.language?.let { code ->
-                        if (code == "und" || code.isBlank()) "Unknown"
-                        else Locale.forLanguageTag(code).displayLanguage.ifBlank { code.uppercase(Locale.US) }
-                    } ?: "Track ${list.size + 1}"
+                    val trackNumber = list.size + 1
+                    val rawLabel = fmt.label?.trim()?.takeIf { it.isNotBlank() }
+                    val (langName, shortCode) = resolveLanguageInfo(fmt.language, rawLabel)
+
+                    val displayTitle = when {
+                        langName != null && rawLabel != null -> {
+                            val labelContainsLang = rawLabel.contains(langName, ignoreCase = true)
+                            if (labelContainsLang) rawLabel else "$langName • $rawLabel"
+                        }
+                        langName != null -> langName
+                        rawLabel != null -> rawLabel
+                        else -> if (type == C.TRACK_TYPE_AUDIO) "Audio Track $trackNumber" else "Subtitle Track $trackNumber"
+                    }
+
                     val codec = buildString {
-                        fmt.sampleMimeType?.substringAfter('/')?.uppercase(Locale.US)?.let { append(it) }
+                        fmt.sampleMimeType?.substringAfter('/')?.let { rawMime ->
+                            val cleanMime = when (rawMime.lowercase(Locale.US)) {
+                                "mp4a-latm" -> "AAC"
+                                "x-subrip" -> "SRT"
+                                "x-ssa" -> "ASS/SSA"
+                                "ttml+xml" -> "TTML"
+                                "tx3g", "x-mp4-tx3g" -> "MP4 Sub"
+                                else -> rawMime.uppercase(Locale.US)
+                            }
+                            append(cleanMime)
+                        }
                         if (type == C.TRACK_TYPE_AUDIO && fmt.channelCount > 0) {
                             if (isNotEmpty()) append(" • ")
                             append(
@@ -259,14 +304,17 @@ class EasyPlayerEngine(private val context: Context) {
                         }
                     }.ifBlank { "Standard" }
 
-                    val title = fmt.label?.takeIf { it.isNotBlank() } ?: "$lang"
+                    val badgeCode = shortCode
+                        ?: if (type == C.TRACK_TYPE_AUDIO) "A$trackNumber" else "S$trackNumber"
+
                     list.add(
                         TrackOption(
                             id = "${type}_${groupIdx}_$i",
                             groupIndex = groupIdx,
                             trackIndex = i,
-                            label = title,
-                            language = lang,
+                            label = displayTitle,
+                            language = langName ?: "Unknown language",
+                            languageCode = badgeCode,
                             codecInfo = codec,
                             isSelected = group.isTrackSelected(i),
                             isSupported = group.isTrackSupported(i)
@@ -276,6 +324,156 @@ class EasyPlayerEngine(private val context: Context) {
             }
         }
         return list
+    }
+
+    companion object {
+        private val ISO_BIBLIOGRAPHIC_MAP = mapOf(
+            "fre" to "fra",
+            "ger" to "deu",
+            "chi" to "zho",
+            "dut" to "nld",
+            "cze" to "ces",
+            "gre" to "ell",
+            "per" to "fas",
+            "rum" to "ron",
+            "slo" to "slk",
+            "may" to "msa",
+            "wel" to "cym",
+            "baq" to "eus",
+            "bur" to "mya",
+            "ice" to "isl",
+            "mac" to "mkd",
+            "tib" to "bod",
+            "alb" to "sqi",
+            "arm" to "hye",
+            "geo" to "kat",
+            "mao" to "mri"
+        )
+
+        private val EXPLICIT_LANG_NAMES = mapOf(
+            "en" to ("English" to "EN"),
+            "eng" to ("English" to "EN"),
+            "hi" to ("Hindi" to "HI"),
+            "hin" to ("Hindi" to "HI"),
+            "es" to ("Spanish" to "ES"),
+            "spa" to ("Spanish" to "ES"),
+            "fr" to ("French" to "FR"),
+            "fra" to ("French" to "FR"),
+            "de" to ("German" to "DE"),
+            "deu" to ("German" to "DE"),
+            "ja" to ("Japanese" to "JA"),
+            "jpn" to ("Japanese" to "JA"),
+            "ko" to ("Korean" to "KO"),
+            "kor" to ("Korean" to "KO"),
+            "zh" to ("Chinese" to "ZH"),
+            "zho" to ("Chinese" to "ZH"),
+            "ar" to ("Arabic" to "AR"),
+            "ara" to ("Arabic" to "AR"),
+            "pt" to ("Portuguese" to "PT"),
+            "por" to ("Portuguese" to "PT"),
+            "ru" to ("Russian" to "RU"),
+            "rus" to ("Russian" to "RU"),
+            "it" to ("Italian" to "IT"),
+            "ita" to ("Italian" to "IT"),
+            "ta" to ("Tamil" to "TA"),
+            "tam" to ("Tamil" to "TA"),
+            "te" to ("Telugu" to "TE"),
+            "tel" to ("Telugu" to "TE"),
+            "bn" to ("Bengali" to "BN"),
+            "ben" to ("Bengali" to "BN"),
+            "mr" to ("Marathi" to "MR"),
+            "mar" to ("Marathi" to "MR"),
+            "gu" to ("Gujarati" to "GU"),
+            "guj" to ("Gujarati" to "GU"),
+            "pa" to ("Punjabi" to "PA"),
+            "pan" to ("Punjabi" to "PA"),
+            "ur" to ("Urdu" to "UR"),
+            "urd" to ("Urdu" to "UR"),
+            "kn" to ("Kannada" to "KN"),
+            "kan" to ("Kannada" to "KN"),
+            "ml" to ("Malayalam" to "ML"),
+            "mal" to ("Malayalam" to "ML"),
+            "tr" to ("Turkish" to "TR"),
+            "tur" to ("Turkish" to "TR"),
+            "id" to ("Indonesian" to "ID"),
+            "ind" to ("Indonesian" to "ID"),
+            "th" to ("Thai" to "TH"),
+            "tha" to ("Thai" to "TH"),
+            "vi" to ("Vietnamese" to "VI"),
+            "vie" to ("Vietnamese" to "VI")
+        )
+
+        private val UNKNOWN_CODES = setOf("und", "unk", "null", "none", "zxx")
+
+        fun resolveLanguageInfo(rawCode: String?, rawLabel: String? = null): Pair<String?, String?> {
+            val cleaned = rawCode
+                ?.trim()
+                ?.replace('_', '-')
+                ?.lowercase(Locale.US)
+                ?.takeIf { it.isNotEmpty() && it !in UNKNOWN_CODES }
+
+            if (cleaned != null) {
+                val baseRaw = cleaned.substringBefore('-')
+                val normalizedBase = ISO_BIBLIOGRAPHIC_MAP[baseRaw] ?: baseRaw
+
+                EXPLICIT_LANG_NAMES[normalizedBase]?.let { (name, badge) ->
+                    return name to badge
+                }
+
+                val localeTag = if (cleaned.contains('-')) {
+                    "$normalizedBase-${cleaned.substringAfter('-')}"
+                } else {
+                    normalizedBase
+                }
+                val locale = Locale.forLanguageTag(localeTag)
+                val display = locale.getDisplayLanguage(Locale.ENGLISH)
+                    .takeIf { it.isNotBlank() && !it.equals(localeTag, ignoreCase = true) && !it.equals(normalizedBase, ignoreCase = true) }
+                    ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ENGLISH) else it.toString() }
+
+                if (display != null) {
+                    val code = normalizedBase.take(2).uppercase(Locale.US)
+                    return display to code
+                }
+
+                val fallbackDisplay = Locale.forLanguageTag(normalizedBase).getDisplayLanguage(Locale.ENGLISH)
+                    .takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+                    ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.ENGLISH) else it.toString() }
+                if (fallbackDisplay != null) {
+                    return fallbackDisplay to normalizedBase.take(2).uppercase(Locale.US)
+                }
+
+                return normalizedBase.uppercase(Locale.US) to normalizedBase.take(2).uppercase(Locale.US)
+            }
+
+            // Fallback: try matching a known language name inside the track label
+            if (!rawLabel.isNullOrBlank()) {
+                val lowerLabel = rawLabel.lowercase(Locale.US)
+                EXPLICIT_LANG_NAMES.values.distinctBy { it.first }.forEach { (name, badge) ->
+                    if (Regex("\\b${Regex.escape(name.lowercase(Locale.US))}\\b").containsMatchIn(lowerLabel)) {
+                        return name to badge
+                    }
+                }
+            }
+
+            return null to null
+        }
+
+        fun guessLanguageFromFilename(fileName: String): String? {
+            val base = fileName.substringBeforeLast('.').lowercase(Locale.US)
+            val tokens = base.split('.', '_', '-', ' ', '[', ']', '(', ')').filter { it.isNotBlank() }
+            val lastTokens = tokens.takeLast(2).reversed()
+            for (token in lastTokens) {
+                val normalized = ISO_BIBLIOGRAPHIC_MAP[token] ?: token
+                if (EXPLICIT_LANG_NAMES.containsKey(normalized)) {
+                    return normalized
+                }
+                val matchByName = EXPLICIT_LANG_NAMES.entries.firstOrNull {
+                    it.value.first.equals(token, ignoreCase = true)
+                }
+                if (matchByName != null) return matchByName.key
+            }
+            return null
+        }
     }
 
     fun selectTrack(type: @C.TrackType Int, option: TrackOption?) {
@@ -322,9 +520,11 @@ class EasyPlayerEngine(private val context: Context) {
     private fun guessSubtitleMime(uri: Uri): String {
         val s = uri.toString().lowercase(Locale.US)
         return when {
-            s.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            s.endsWith(".vtt") || s.endsWith(".sbv") -> MimeTypes.TEXT_VTT
             s.endsWith(".ass") || s.endsWith(".ssa") -> MimeTypes.TEXT_SSA
-            s.endsWith(".ttml") || s.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            s.endsWith(".ttml") || s.endsWith(".xml") || s.endsWith(".dfxp") -> MimeTypes.APPLICATION_TTML
+            s.endsWith(".sup") -> MimeTypes.APPLICATION_PGS
+            s.endsWith(".sub") -> MimeTypes.APPLICATION_SUBRIP
             else -> MimeTypes.APPLICATION_SUBRIP
         }
     }

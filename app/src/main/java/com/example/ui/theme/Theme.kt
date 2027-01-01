@@ -37,8 +37,8 @@ val LocalGlassPalette = staticCompositionLocalOf {
         fillStrong = GlassDarkStrong,
         border = GlassDarkBorder,
         hairline = HairlineDark,
-        accentRed = CinemaRed,
-        accentRedSoft = CinemaRedSoftDark,
+        accentRed = CinemaBlue,
+        accentRedSoft = CinemaBlueSoftDark,
         onGlass = PureWhite,
         onGlassMuted = SilverMuted,
         isDark = true
@@ -50,9 +50,9 @@ private val MonochromeDarkScheme = darkColorScheme(
     onPrimary = PureBlack,
     primaryContainer = CharcoalCard,
     onPrimaryContainer = PureWhite,
-    secondary = CinemaRed,
+    secondary = CinemaBlue,
     onSecondary = PureWhite,
-    secondaryContainer = CinemaRedSoftDark,
+    secondaryContainer = CinemaBlueSoftDark,
     onSecondaryContainer = PureWhite,
     tertiary = SilverMuted,
     onTertiary = PureBlack,
@@ -71,10 +71,10 @@ private val MonochromeLightScheme = lightColorScheme(
     onPrimary = PureWhite,
     primaryContainer = CrispCardLight,
     onPrimaryContainer = PureBlack,
-    secondary = CinemaRed,
+    secondary = CinemaBlue,
     onSecondary = PureWhite,
-    secondaryContainer = CinemaRedSoftLight,
-    onSecondaryContainer = CinemaRed,
+    secondaryContainer = CinemaBlueSoftLight,
+    onSecondaryContainer = CinemaBlue,
     tertiary = SlateMuted,
     onTertiary = PureWhite,
     background = PureWhite,
@@ -98,7 +98,7 @@ private val EasyPlayerShapes = Shapes(
 @Composable
 fun EasyPlayerTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
-    accentOption: com.example.data.AccentColorOption = com.example.data.AccentColorOption.RED,
+    accentOption: com.example.data.AccentColorOption = com.example.data.AccentColorOption.BLUE,
     forceDarkSystemBars: Boolean = false,
     content: @Composable () -> Unit
 ) {

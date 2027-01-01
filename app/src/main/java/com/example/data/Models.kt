@@ -116,6 +116,7 @@ data class TrackOption(
     val trackIndex: Int,
     val label: String,
     val language: String,
+    val languageCode: String = "",
     val codecInfo: String,
     val isSelected: Boolean,
     val isSupported: Boolean
@@ -172,6 +173,11 @@ enum class OrientationOption(val label: String) {
     AUTO("Auto"),
     LANDSCAPE("Landscape"),
     PORTRAIT("Portrait")
+}
+
+enum class DefaultLibraryView(val label: String) {
+    FOLDERS("Folders"),
+    VIDEOS("Videos")
 }
 
 enum class PlayerPopup {

@@ -11,6 +11,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.example.R
 import com.example.data.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -236,6 +237,41 @@ class MediaRepository(private val context: Context) {
             runCatching { resolver.delete(uri, null, null) }
             null
         }
+    }
+
+    fun buildBundledDemoVideo(): VideoItem {
+        val uri = Uri.parse("android.resource://${context.packageName}/${R.raw.easy_player_demo}")
+        return VideoItem(
+            id = "bundled_demo_en_hi_es",
+            uriString = uri.toString(),
+            title = "Easy player Demo (EN • HI • ES)",
+            folderName = "Sample Demo",
+            folderPath = "Built-in preview clip",
+            durationMs = 15_000L,
+            sizeBytes = 800_000L,
+            width = 640,
+            height = 360,
+            dateAddedSec = System.currentTimeMillis() / 1000L,
+            mimeType = "video/mp4"
+        )
+    }
+
+    fun resolveDisplayName(uri: Uri): String? {
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) return c.getString(idx)?.takeIf { it.isNotBlank() }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast("%2F")?.takeIf { it.isNotBlank() }
     }
 
     private fun isVideoExtension(name: String): Boolean {

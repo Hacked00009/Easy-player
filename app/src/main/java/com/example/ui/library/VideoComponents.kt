@@ -45,7 +45,6 @@ import coil.request.videoFrameMillis
 import com.example.data.FolderGroup
 import com.example.data.FormatUtils
 import com.example.data.VideoItem
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.LocalGlassPalette
 
 @Composable
@@ -81,7 +80,7 @@ fun VideoThumbnail(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF141414))
     ) {
         AsyncImage(
@@ -96,7 +95,7 @@ fun VideoThumbnail(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(26.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
@@ -109,10 +108,10 @@ fun VideoThumbnail(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.74f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = resolutionLabel,
@@ -126,10 +125,10 @@ fun VideoThumbnail(
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
                     .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = durationLabel,
@@ -170,8 +169,8 @@ fun ContinueWatchingCard(
     val remainingMs = (item.durationMs - item.resumePositionMs).coerceAtLeast(0L)
     Column(
         modifier = modifier
-            .width(198.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .width(156.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("continue_card_${item.id}")
     ) {
@@ -190,7 +189,7 @@ fun ContinueWatchingCard(
             )
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(28.dp)
                     .align(Alignment.Center)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.62f)),
@@ -200,21 +199,21 @@ fun ContinueWatchingCard(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Resume ${item.title}",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = item.title,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = item.folderName,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = palette.onGlassMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -235,17 +234,17 @@ fun VideoListCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("video_card_${item.id}"),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(10.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             VideoThumbnail(
@@ -256,28 +255,28 @@ fun VideoListCard(
                 durationLabel = if (item.durationMs > 0L) FormatUtils.formatDuration(item.durationMs) else null,
                 resolutionLabel = resolution,
                 modifier = Modifier
-                    .width(126.dp)
-                    .aspectRatio(16f / 10f)
+                    .width(96.dp)
+                    .aspectRatio(16f / 9f)
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Text(
                         text = item.folderName,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = palette.onGlassMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -286,12 +285,12 @@ fun VideoListCard(
                     if (item.sizeBytes > 0L) {
                         Text(
                             text = "•",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = palette.onGlassMuted
                         )
                         Text(
                             text = FormatUtils.formatFileSize(item.sizeBytes),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             color = palette.onGlassMuted
                         )
                     }
@@ -299,24 +298,24 @@ fun VideoListCard(
                 if (item.resumePositionMs > 1_500L && !item.isCompleted) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(5.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.secondary)
                         )
                         Text(
-                            text = "Resume at ${FormatUtils.formatDuration(item.resumePositionMs)}",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = "Resume ${FormatUtils.formatDuration(item.resumePositionMs)}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
                 } else if (item.isCompleted) {
                     Text(
                         text = "Watched",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = palette.onGlassMuted
                     )
                 }
@@ -335,41 +334,41 @@ fun FolderCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("folder_card_${group.name}"),
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Folder,
                     contentDescription = group.name,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(24.dp)
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(10.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = group.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -381,7 +380,7 @@ fun FolderCard(
                             append(" • ${FormatUtils.formatFileSize(group.totalSizeBytes)}")
                         }
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = palette.onGlassMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -390,7 +389,7 @@ fun FolderCard(
             if (group.totalDurationMs > 0L) {
                 Text(
                     text = FormatUtils.formatDuration(group.totalDurationMs),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     color = palette.onGlassMuted
                 )
             }

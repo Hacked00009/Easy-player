@@ -32,11 +32,13 @@ import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.ScreenLockRotation
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -45,6 +47,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,18 +56,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.AspectRatioMode
 import com.example.data.EnhancerPreset
 import com.example.data.EnhancerSettings
 import com.example.data.EqualizerPreset
 import com.example.data.EqualizerState
 import com.example.data.FormatUtils
-import com.example.data.OrientationOption
 import com.example.data.PlayerControlAction
 import com.example.data.SleepTimerOption
+import com.example.ui.components.VlcRotateLockIcon
 import com.example.ui.components.iconForControlAction
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.GlassSurface
 
 /**
@@ -81,6 +85,7 @@ fun EqualizerPopup(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     GlassSurface(
         forceDark = true,
         strong = true,
@@ -105,7 +110,7 @@ fun EqualizerPopup(
                         onCheckedChange = onToggleEnabled,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = CinemaRed,
+                            checkedTrackColor = accent,
                             uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
                             uncheckedTrackColor = Color.White.copy(alpha = 0.2f)
                         ),
@@ -132,8 +137,8 @@ fun EqualizerPopup(
                     Surface(
                         onClick = { onPresetSelected(preset) },
                         shape = RoundedCornerShape(50),
-                        color = if (selected) CinemaRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, if (selected) CinemaRed else Color.White.copy(alpha = 0.16f)),
+                        color = if (selected) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier.height(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
@@ -168,8 +173,8 @@ fun EqualizerPopup(
                         onValueChange = { onBandChanged(band.index, it.toInt()) },
                         valueRange = state.minLevelMb.toFloat()..state.maxLevelMb.toFloat(),
                         colors = SliderDefaults.colors(
-                            thumbColor = if (state.isEnabled) CinemaRed else Color.White,
-                            activeTrackColor = if (state.isEnabled) CinemaRed else Color.White.copy(alpha = 0.5f),
+                            thumbColor = if (state.isEnabled) accent else Color.White,
+                            activeTrackColor = if (state.isEnabled) accent else Color.White.copy(alpha = 0.5f),
                             inactiveTrackColor = Color.White.copy(alpha = 0.18f)
                         ),
                         modifier = Modifier.weight(1f)
@@ -177,7 +182,7 @@ fun EqualizerPopup(
                     Text(
                         text = String.format(java.util.Locale.US, "%+.0fdB", dbValue),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (band.levelMb != 0 && state.isEnabled) CinemaRed else Color.White.copy(alpha = 0.6f),
+                        color = if (band.levelMb != 0 && state.isEnabled) accent else Color.White.copy(alpha = 0.6f),
                         modifier = Modifier.width(42.dp)
                     )
                 }
@@ -217,6 +222,7 @@ fun VideoEnhancerPopup(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     GlassSurface(
         forceDark = true,
         strong = true,
@@ -240,7 +246,7 @@ fun VideoEnhancerPopup(
                         onCheckedChange = onToggleEnabled,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = CinemaRed,
+                            checkedTrackColor = accent,
                             uncheckedThumbColor = Color.White.copy(alpha = 0.7f),
                             uncheckedTrackColor = Color.White.copy(alpha = 0.2f)
                         ),
@@ -256,8 +262,8 @@ fun VideoEnhancerPopup(
                     Surface(
                         onClick = { onPresetSelected(preset) },
                         shape = RoundedCornerShape(50),
-                        color = if (selected) CinemaRed.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, if (selected) CinemaRed else Color.White.copy(alpha = 0.16f)),
+                        color = if (selected) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier.height(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
@@ -307,7 +313,7 @@ fun VideoEnhancerPopup(
 }
 
 /**
- * Glassy More Tools drawer: Sleep Timer, A-B Repeat Loop, Screenshot, Orientation, Mute, and Decoder toggle.
+ * Compact, refined floating monochrome menu anchored below the top-right 3-dot button.
  */
 @Composable
 fun MoreToolsPopup(
@@ -323,219 +329,260 @@ fun MoreToolsPopup(
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.secondary
-    GlassSurface(
-        forceDark = true,
-        strong = true,
-        shape = RoundedCornerShape(24.dp),
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xEC111113),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 18.dp,
         modifier = modifier
-            .fillMaxWidth(0.92f)
-            .widthIn(max = 460.dp)
-            .heightIn(max = 500.dp)
+            .width(272.dp)
+            .heightIn(max = 420.dp)
             .testTag("more_tools_popup")
     ) {
         Column(
             modifier = Modifier
-                .padding(18.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            PopupHeader(title = "Menu", onDismiss = onDismiss)
-
-            // Customize Logos shortcut
-            Surface(
-                onClick = onCustomizeControls,
-                shape = RoundedCornerShape(14.dp),
-                color = accent.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("menu_customize_controls_button")
+            // Compact refined header with inline Customize pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                Text(
+                    text = "Menu",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    letterSpacing = 0.2.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Surface(
+                        onClick = onCustomizeControls,
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.1f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(30.dp)
+                            .testTag("menu_customize_controls_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "Customize logos",
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("menu_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close menu",
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            // Sleek borderless 3×3 grid of ALL compulsory tools
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PlayerControlAction.entries.chunked(3).forEach { rowActions ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        rowActions.forEach { action ->
+                            val tileLabel = when (action) {
+                                PlayerControlAction.ROTATE_LOCK -> if (uiState.isAutoRotateLocked) "Locked" else "Rotate"
+                                PlayerControlAction.MUTE -> if (uiState.isMuted) "Muted" else "Audio"
+                                PlayerControlAction.DECODER -> uiState.decoderMode.badge
+                                else -> action.shortLabel
+                            }
+                            val tileActive = when (action) {
+                                PlayerControlAction.ROTATE_LOCK -> uiState.isAutoRotateLocked
+                                PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled
+                                PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive
+                                PlayerControlAction.SCREEN_LOCK -> uiState.isScreenLocked
+                                PlayerControlAction.MUTE -> uiState.isMuted
+                                PlayerControlAction.DECODER -> uiState.decoderMode.badge == "SW"
+                                else -> false
+                            }
+                            val tileIcon = when (action) {
+                                PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
+                                else -> iconForControlAction(action)
+                            }
+                            ToolTile(
+                                icon = tileIcon,
+                                label = tileLabel,
+                                active = tileActive,
+                                isVlcRotateIcon = action == PlayerControlAction.ROTATE_LOCK,
+                                rotateLocked = uiState.isAutoRotateLocked,
+                                onClick = { onControlActionClick(action) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("menu_action_${action.name.lowercase()}")
+                            )
+                        }
+                        repeat(3 - rowActions.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.1f))
+
+            // Compact inline A–B Repeat row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Repeat,
+                    contentDescription = null,
+                    tint = if (uiState.hasLoop) accent else Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "Loop",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.weight(1f)
+                )
+                CompactMenuPill(
+                    text = uiState.loopStartMs?.let { "A ${FormatUtils.formatDuration(it)}" } ?: "A",
+                    active = uiState.loopStartMs != null,
+                    activeColor = accent,
+                    onClick = onSetLoopA,
+                    tag = "loop_set_a_button"
+                )
+                CompactMenuPill(
+                    text = uiState.loopEndMs?.let { "B ${FormatUtils.formatDuration(it)}" } ?: "B",
+                    active = uiState.loopEndMs != null,
+                    activeColor = accent,
+                    onClick = onSetLoopB,
+                    tag = "loop_set_b_button"
+                )
+                if (uiState.loopStartMs != null || uiState.loopEndMs != null) {
+                    Surface(
+                        onClick = onClearLoop,
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(28.dp)
+                            .testTag("loop_clear_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear loop",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.1f))
+
+            // Compact Sleep Timer strip
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Tune,
+                        imageVector = Icons.Outlined.Bedtime,
                         contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(18.dp)
+                        tint = if (uiState.sleepTimerOption != SleepTimerOption.OFF) accent else Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "Customize Logos & Layout",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
+                        text = "Sleep Timer",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = "Edit",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = accent
-                    )
-                }
-            }
-
-            // Dynamic user-customized Menu action tiles
-            if (uiState.controlLayout.menu.isEmpty()) {
-                Text(
-                    text = "All logos are placed on the player bars. Tap Customize above to move any back here.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.68f),
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            } else {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    uiState.controlLayout.menu.chunked(4).forEach { rowActions ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            rowActions.forEach { action ->
-                                val tileLabel = when (action) {
-                                    PlayerControlAction.ROTATE_LOCK -> if (uiState.isAutoRotateLocked) "Locked" else "Auto Rot"
-                                    PlayerControlAction.ORIENTATION_FLIP -> if (isCurrentlyLandscape) "Vertical" else "Horizontal"
-                                    PlayerControlAction.MUTE -> if (uiState.isMuted) "Muted" else "Sound"
-                                    PlayerControlAction.DECODER -> "${uiState.decoderMode.badge} Dec"
-                                    PlayerControlAction.ASPECT_RATIO -> uiState.aspectRatioMode.shortLabel
-                                    else -> action.shortLabel
-                                }
-                                val tileActive = when (action) {
-                                    PlayerControlAction.ROTATE_LOCK -> uiState.isAutoRotateLocked
-                                    PlayerControlAction.ORIENTATION_FLIP -> uiState.orientationOption != OrientationOption.AUTO
-                                    PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled
-                                    PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive
-                                    PlayerControlAction.SCREEN_LOCK -> uiState.isScreenLocked
-                                    PlayerControlAction.MUTE -> uiState.isMuted
-                                    PlayerControlAction.DECODER -> uiState.decoderMode.badge == "SW"
-                                    PlayerControlAction.AUDIO_SUBTITLE -> uiState.audioDelayMs != 0L || uiState.subtitleDelayMs != 0L
-                                    PlayerControlAction.ASPECT_RATIO -> uiState.aspectRatioMode != AspectRatioMode.DEFAULT
-                                    else -> false
-                                }
-                                val tileIcon = when (action) {
-                                    PlayerControlAction.ROTATE_LOCK -> Icons.Outlined.ScreenRotation
-                                    PlayerControlAction.ORIENTATION_FLIP -> if (isCurrentlyLandscape) Icons.Outlined.StayCurrentPortrait else iconForControlAction(action)
-                                    PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
-                                    else -> iconForControlAction(action)
-                                }
-                                ToolTile(
-                                    icon = tileIcon,
-                                    label = tileLabel,
-                                    active = tileActive,
-                                    showCenterLock = action == PlayerControlAction.ROTATE_LOCK && uiState.isAutoRotateLocked,
-                                    onClick = { onControlActionClick(action) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("menu_action_${action.name.lowercase()}")
-                                )
-                            }
-                            repeat(4 - rowActions.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-
-            // A-B Repeat Loop
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Repeat, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("A–B Repeat Loop", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
-                    if (uiState.loopStartMs != null || uiState.loopEndMs != null) {
-                        TextButton(onClick = onClearLoop) {
-                            Text("Clear", style = MaterialTheme.typography.labelMedium, color = accent)
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        onClick = onSetLoopA,
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (uiState.loopStartMs != null) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, if (uiState.loopStartMs != null) accent else Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("loop_set_a_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = uiState.loopStartMs?.let { "A: ${FormatUtils.formatDuration(it)}" } ?: "Set A",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Surface(
-                        onClick = onSetLoopB,
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (uiState.loopEndMs != null) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, if (uiState.loopEndMs != null) accent else Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .testTag("loop_set_b_button")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = uiState.loopEndMs?.let { "B: ${FormatUtils.formatDuration(it)}" } ?: "Set B",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-
-            // Sleep Timer
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sleep Timer", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
                     uiState.sleepRemainingSec?.let { sec ->
                         Text(
                             text = FormatUtils.formatDuration(sec * 1000L),
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
                             color = accent
                         )
                     }
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     items(SleepTimerOption.entries) { option ->
                         val selected = uiState.sleepTimerOption == option
-                        Surface(
+                        CompactMenuPill(
+                            text = option.label,
+                            active = selected,
+                            activeColor = accent,
                             onClick = { onSelectSleepTimer(option) },
-                            shape = RoundedCornerShape(50),
-                            color = if (selected) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.16f)),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White
-                                )
-                            }
-                        }
+                            tag = "sleep_${option.name.lowercase()}"
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactMenuPill(
+    text: String,
+    active: Boolean,
+    activeColor: Color,
+    onClick: () -> Unit,
+    tag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = if (active) activeColor.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+        border = if (active) BorderStroke(0.75.dp, activeColor.copy(alpha = 0.8f)) else null,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(30.dp)
+            .testTag(tag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 10.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = if (active) Color.White else Color.White.copy(alpha = 0.78f),
+                maxLines = 1
+            )
         }
     }
 }
@@ -548,21 +595,22 @@ private fun EffectSliderRow(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     Column {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.9f))
-            Text(valueText, style = MaterialTheme.typography.labelMedium, color = CinemaRed)
+            Text(valueText, style = MaterialTheme.typography.labelMedium, color = accent)
         }
         Slider(
             value = value,
             onValueChange = onChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = CinemaRed,
-                activeTrackColor = CinemaRed,
+                thumbColor = accent,
+                activeTrackColor = accent,
                 inactiveTrackColor = Color.White.copy(alpha = 0.2f)
             )
         )
@@ -660,57 +708,59 @@ private fun ToolTile(
     icon: ImageVector,
     label: String,
     active: Boolean,
-    showCenterLock: Boolean = false,
+    isVlcRotateIcon: Boolean = false,
+    rotateLocked: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = MaterialTheme.colorScheme.secondary
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = if (active) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, if (active) accent else Color.White.copy(alpha = 0.14f)),
-        modifier = modifier.height(68.dp)
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+        border = if (active) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.42f)) else null,
+        modifier = modifier.height(50.dp)
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(4.dp)
-        ) {
-            Box(
-                modifier = Modifier.size(22.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (active) accent else Color.White,
-                    modifier = Modifier.size(20.dp)
+        Box(modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) {
+            if (active) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 4.dp)
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
                 )
-                if (showCenterLock) {
-                    Box(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.88f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(8.dp)
-                        )
-                    }
-                }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                maxLines = 1
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                if (isVlcRotateIcon) {
+                    VlcRotateLockIcon(
+                        locked = rotateLocked,
+                        tint = Color.White,
+                        size = 17.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = if (active) Color.White else Color.White.copy(alpha = 0.86f),
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = label,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (active) Color.White else Color.White.copy(alpha = 0.78f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

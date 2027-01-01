@@ -59,7 +59,6 @@ import com.example.data.FormatUtils
 import com.example.data.SubtitleStyle
 import com.example.data.TrackOption
 import com.example.data.VideoItem
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.GlassSurface
 
 /**
@@ -72,6 +71,7 @@ fun AspectRatioPopup(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     GlassSurface(
         forceDark = true,
         strong = true,
@@ -94,10 +94,10 @@ fun AspectRatioPopup(
                     Surface(
                         onClick = { onSelect(mode) },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) CinemaRed.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                        color = if (isSelected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
                         border = BorderStroke(
                             1.dp,
-                            if (isSelected) CinemaRed else Color.White.copy(alpha = 0.16f)
+                            if (isSelected) accent else Color.White.copy(alpha = 0.16f)
                         ),
                         modifier = Modifier
                             .height(52.dp)
@@ -137,8 +137,14 @@ fun AudioSubtitlePopup(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     var tabIndex by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Audio", "Subtitles", "Sync", "Style")
+    val tabs = listOf(
+        if (uiState.audioTracks.isNotEmpty()) "Audio (${uiState.audioTracks.size})" else "Audio",
+        if (uiState.subtitleTracks.isNotEmpty()) "Sub (${uiState.subtitleTracks.size})" else "Subs",
+        "Sync",
+        "Style"
+    )
 
     GlassSurface(
         forceDark = true,
@@ -147,7 +153,7 @@ fun AudioSubtitlePopup(
         modifier = modifier
             .fillMaxWidth(0.92f)
             .widthIn(max = 460.dp)
-            .heightIn(max = 420.dp)
+            .heightIn(max = 440.dp)
             .testTag("audio_subtitle_popup")
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
@@ -167,12 +173,13 @@ fun AudioSubtitlePopup(
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
-                            .testTag("tracks_tab_${title.lowercase()}")
+                            .testTag("tracks_tab_${idx}")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
                             Text(
                                 text = title,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) Color.Black else Color.White.copy(alpha = 0.85f),
                                 maxLines = 1
                             )
@@ -203,8 +210,13 @@ fun AudioSubtitlePopup(
                         } else {
                             uiState.audioTracks.forEach { track ->
                                 TrackRowItem(
+                                    badge = track.languageCode,
                                     title = track.label,
                                     subtitle = buildString {
+                                        if (!track.label.contains(track.language, ignoreCase = true)) {
+                                            append(track.language)
+                                            append(" • ")
+                                        }
                                         append(track.codecInfo)
                                         if (!track.isSupported) append(" • Fallback")
                                     },
@@ -217,6 +229,7 @@ fun AudioSubtitlePopup(
 
                     1 -> {
                         TrackRowItem(
+                            badge = "OFF",
                             title = "Subtitles Off",
                             subtitle = "Hide all captions",
                             selected = !uiState.subtitlesEnabled,
@@ -224,8 +237,15 @@ fun AudioSubtitlePopup(
                         )
                         uiState.subtitleTracks.forEach { track ->
                             TrackRowItem(
+                                badge = track.languageCode,
                                 title = track.label,
-                                subtitle = track.codecInfo,
+                                subtitle = buildString {
+                                    if (!track.label.contains(track.language, ignoreCase = true)) {
+                                        append(track.language)
+                                        append(" • ")
+                                    }
+                                    append(track.codecInfo)
+                                },
                                 selected = uiState.subtitlesEnabled && track.isSelected,
                                 onClick = { onSelectSubtitle(track) }
                             )
@@ -234,7 +254,7 @@ fun AudioSubtitlePopup(
                             Text(
                                 text = "External: ${uiState.externalSubtitleName}",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = CinemaRed,
+                                color = accent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 4.dp)
@@ -298,15 +318,15 @@ fun AudioSubtitlePopup(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Font Size", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                            Text("${style.fontSizeSp.toInt()} sp", style = MaterialTheme.typography.labelMedium, color = CinemaRed)
+                            Text("${style.fontSizeSp.toInt()} sp", style = MaterialTheme.typography.labelMedium, color = accent)
                         }
                         Slider(
                             value = style.fontSizeSp,
                             onValueChange = { onSubtitleStyleChange(style.copy(fontSizeSp = it)) },
                             valueRange = 13f..30f,
                             colors = SliderDefaults.colors(
-                                thumbColor = CinemaRed,
-                                activeTrackColor = CinemaRed,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                             )
                         )
@@ -316,15 +336,15 @@ fun AudioSubtitlePopup(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("Background Opacity", style = MaterialTheme.typography.labelLarge, color = Color.White)
-                            Text("${(style.backgroundAlpha * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = CinemaRed)
+                            Text("${(style.backgroundAlpha * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = accent)
                         }
                         Slider(
                             value = style.backgroundAlpha,
                             onValueChange = { onSubtitleStyleChange(style.copy(backgroundAlpha = it)) },
                             valueRange = 0f..0.9f,
                             colors = SliderDefaults.colors(
-                                thumbColor = CinemaRed,
-                                activeTrackColor = CinemaRed,
+                                thumbColor = accent,
+                                activeTrackColor = accent,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                             )
                         )
@@ -342,8 +362,8 @@ fun AudioSubtitlePopup(
                                 Surface(
                                     onClick = { onSubtitleStyleChange(style.copy(colorIndex = idx)) },
                                     shape = RoundedCornerShape(10.dp),
-                                    color = if (selected) CinemaRed.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
-                                    border = BorderStroke(1.dp, if (selected) CinemaRed else Color.White.copy(alpha = 0.16f)),
+                                    color = if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.16f)),
                                     modifier = Modifier.height(48.dp)
                                 ) {
                                     Row(
@@ -377,6 +397,7 @@ fun QueuePopup(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     GlassSurface(
         forceDark = true,
         strong = true,
@@ -399,8 +420,8 @@ fun QueuePopup(
                     Surface(
                         onClick = { onSelectIndex(index) },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (active) CinemaRed.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-                        border = BorderStroke(1.dp, if (active) CinemaRed else Color.Transparent),
+                        color = if (active) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
+                        border = BorderStroke(1.dp, if (active) accent else Color.Transparent),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -411,7 +432,7 @@ fun QueuePopup(
                                 Icon(
                                     imageVector = Icons.Rounded.PlayArrow,
                                     contentDescription = "Now playing",
-                                    tint = CinemaRed,
+                                    tint = accent,
                                     modifier = Modifier.size(18.dp)
                                 )
                             } else {
@@ -461,6 +482,7 @@ internal fun PopupHeader(
     onDismiss: () -> Unit,
     trailing: (@Composable () -> Unit)? = null
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -470,7 +492,7 @@ internal fun PopupHeader(
                 .width(3.dp)
                 .height(16.dp)
                 .clip(RoundedCornerShape(2.dp))
-                .background(CinemaRed)
+                .background(accent)
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -499,22 +521,42 @@ internal fun PopupHeader(
 
 @Composable
 private fun TrackRowItem(
+    badge: String,
     title: String,
     subtitle: String,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) CinemaRed.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-        border = BorderStroke(1.dp, if (selected) CinemaRed else Color.White.copy(alpha = 0.1f)),
+        color = if (selected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
+        border = BorderStroke(1.dp, if (selected) accent else Color.White.copy(alpha = 0.12f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 38.dp)
+                    .height(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (selected) accent else Color.White.copy(alpha = 0.12f))
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -526,7 +568,7 @@ private fun TrackRowItem(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.65f),
+                    color = Color.White.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -535,7 +577,7 @@ private fun TrackRowItem(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected",
-                    tint = CinemaRed,
+                    tint = accent,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -550,6 +592,7 @@ private fun SyncOffsetControl(
     onChange: (Long) -> Unit,
     hint: String
 ) {
+    val accent = MaterialTheme.colorScheme.secondary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -559,7 +602,7 @@ private fun SyncOffsetControl(
             Text(
                 text = FormatUtils.formatSyncOffset(offsetMs),
                 style = MaterialTheme.typography.labelLarge,
-                color = if (offsetMs != 0L) CinemaRed else Color.White.copy(alpha = 0.75f)
+                color = if (offsetMs != 0L) accent else Color.White.copy(alpha = 0.75f)
             )
             if (offsetMs != 0L) {
                 TextButton(onClick = { onChange(0L) }) {
@@ -582,8 +625,8 @@ private fun SyncOffsetControl(
                 onValueChange = { onChange((Math.round(it / 50f) * 50L)) },
                 valueRange = -5000f..5000f,
                 colors = SliderDefaults.colors(
-                    thumbColor = CinemaRed,
-                    activeTrackColor = CinemaRed,
+                    thumbColor = accent,
+                    activeTrackColor = accent,
                     inactiveTrackColor = Color.White.copy(alpha = 0.22f)
                 ),
                 modifier = Modifier.weight(1f)

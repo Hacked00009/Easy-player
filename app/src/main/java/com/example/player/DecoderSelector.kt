@@ -8,7 +8,8 @@ import com.example.data.DecoderMode
 
 /**
  * Custom MediaCodecSelector prioritizing either Hardware (HW - default) or Software (SW) decoders.
- * Always keeps the alternate decoder type as a fallback so no audio or video track silently drops.
+ * Always keeps all compatible decoders (including fallback non-secure/non-tunneled variants) so no
+ * audio or video track silently drops.
  */
 @OptIn(UnstableApi::class)
 class EasyDecoderSelector(
@@ -20,11 +21,21 @@ class EasyDecoderSelector(
         requiresSecureDecoder: Boolean,
         requiresTunnelingDecoder: Boolean
     ): List<MediaCodecInfo> {
-        val defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
+        var defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
             mimeType,
             requiresSecureDecoder,
             requiresTunnelingDecoder
         )
+
+        // Broad fallback if strict tunneling/secure filtering returned no decoder
+        if (defaultList.isEmpty() && (requiresSecureDecoder || requiresTunnelingDecoder)) {
+            defaultList = MediaCodecSelector.DEFAULT.getDecoderInfos(
+                mimeType,
+                false,
+                false
+            )
+        }
+
         if (defaultList.size <= 1) return defaultList
 
         val preferredMode = modeProvider()

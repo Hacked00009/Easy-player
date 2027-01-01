@@ -34,13 +34,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -108,6 +107,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -120,9 +122,8 @@ import com.example.data.OrientationOption
 import com.example.data.PlayerControlAction
 import com.example.data.PlayerPopup
 import com.example.player.VideoEnhancerMatrix
-import com.example.ui.components.CustomizeControlsDialog
+import com.example.ui.components.VlcRotateLockIcon
 import com.example.ui.components.iconForControlAction
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.PlayerScrimBottom
 import com.example.ui.theme.PlayerScrimTop
@@ -138,6 +139,7 @@ fun PlayerScreen(
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onDoubleTapSeekTo: (Long) -> Unit,
     onSeekBy: (Long) -> Unit,
     onSingleTap: () -> Unit,
     onBeginHoldSpeed: () -> Unit,
@@ -178,8 +180,11 @@ fun PlayerScreen(
     onToggleMute: () -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
     onEnterPip: () -> Unit,
-    onMoveControlAction: (PlayerControlAction, ControlSlot) -> Unit,
-    onShiftControlAction: (PlayerControlAction, Int) -> Unit,
+    onEnterCustomize: () -> Unit,
+    onExitCustomize: () -> Unit,
+    onAddOrMoveControlToBar: (PlayerControlAction, ControlSlot, Int?) -> Unit,
+    onRemoveControlFromBar: (PlayerControlAction, ControlSlot) -> Unit,
+    onReorderControlInBar: (ControlSlot, Int, Int) -> Unit,
     onResetControlLayout: () -> Unit
 ) {
     val context = LocalContext.current
@@ -188,28 +193,35 @@ fun PlayerScreen(
     val accent = MaterialTheme.colorScheme.secondary
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
 
-    // Back gesture closes popup first, then exits player (ignored while screen is locked)
+    // Back gesture exits customize mode or closes popup first, then exits player (ignored while screen is locked)
     BackHandler {
         when {
+            uiState.isCustomizingLayout -> onExitCustomize()
             uiState.activePopup != PlayerPopup.NONE -> onClosePopup()
             uiState.isScreenLocked -> onSingleTap()
             else -> onBack()
         }
     }
 
-    // Immersive sticky fullscreen bars tied to auto-hide controls visibility
-    DisposableEffect(view, uiState.isControlsVisible, uiState.isInPipMode) {
-        val window = (view.context as? Activity)?.window
-        if (window != null) {
+    // Strict sticky immersive fullscreen: status bar & navigation bar stay hidden even on screen taps.
+    // Users can still briefly peek them by swiping from the screen edge (auto-hides again).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(view, lifecycleOwner) {
+        fun hideSystemBars() {
+            val window = (view.context as? Activity)?.window ?: return
             val controller = WindowCompat.getInsetsController(window, view)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (!uiState.isControlsVisible || uiState.isInPipMode) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        hideSystemBars()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hideSystemBars()
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             val windowRestore = (view.context as? Activity)?.window
             if (windowRestore != null) {
                 WindowCompat.getInsetsController(windowRestore, view).show(WindowInsetsCompat.Type.systemBars())
@@ -217,25 +229,35 @@ fun PlayerScreen(
         }
     }
 
-    // Keep screen awake & apply user orientation + auto-rotate lock choice
+    // Keep screen awake, open video in its actual orientation first, then allow auto-rotate unless user locks it
     var isCurrentlyLandscape by remember { mutableStateOf(false) }
+    var releaseInitialOrientation by remember(uiState.currentVideo?.uriString) { mutableStateOf(false) }
 
-    DisposableEffect(view, uiState.orientationOption, uiState.isAutoRotateLocked) {
+    LaunchedEffect(uiState.currentVideo?.uriString, uiState.initialVideoIsLandscape) {
+        if (uiState.initialVideoIsLandscape != null && !releaseInitialOrientation) {
+            kotlinx.coroutines.delay(1_200L)
+            releaseInitialOrientation = true
+        }
+    }
+
+    DisposableEffect(
+        view,
+        uiState.isAutoRotateLocked,
+        uiState.initialVideoIsLandscape,
+        releaseInitialOrientation
+    ) {
         val activity = view.context as? Activity
         view.keepScreenOn = true
-        activity?.requestedOrientation = when (uiState.orientationOption) {
-            OrientationOption.AUTO -> {
-                if (uiState.isAutoRotateLocked) ActivityInfo.SCREEN_ORIENTATION_LOCKED
-                else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.requestedOrientation = when {
+            uiState.isAutoRotateLocked -> {
+                if (isCurrentlyLandscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             }
-            OrientationOption.LANDSCAPE -> {
-                if (uiState.isAutoRotateLocked) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            }
-            OrientationOption.PORTRAIT -> {
-                if (uiState.isAutoRotateLocked) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            !releaseInitialOrientation && uiState.initialVideoIsLandscape != null -> {
+                if (uiState.initialVideoIsLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
             }
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         onDispose {
             view.keepScreenOn = false
@@ -258,7 +280,6 @@ fun PlayerScreen(
     val dispatchControlAction: (PlayerControlAction) -> Unit = { action ->
         when (action) {
             PlayerControlAction.ROTATE_LOCK -> onToggleAutoRotateLock()
-            PlayerControlAction.ORIENTATION_FLIP -> onToggleHorizontalVertical(isCurrentlyLandscape)
             PlayerControlAction.EQUALIZER -> onOpenPopup(PlayerPopup.EQUALIZER)
             PlayerControlAction.ENHANCER -> onOpenPopup(PlayerPopup.ENHANCER)
             PlayerControlAction.SNAPSHOT -> {
@@ -276,8 +297,6 @@ fun PlayerScreen(
             }
             PlayerControlAction.MUTE -> onToggleMute()
             PlayerControlAction.DECODER -> onToggleDecoder()
-            PlayerControlAction.AUDIO_SUBTITLE -> onOpenPopup(PlayerPopup.AUDIO_SUBTITLE)
-            PlayerControlAction.ASPECT_RATIO -> onOpenPopup(PlayerPopup.ASPECT_RATIO)
         }
     }
 
@@ -390,12 +409,12 @@ fun PlayerScreen(
             }
         }
 
-        // Unified Gesture Arena (single-tap, double-tap, hold+slide speed, slide-down lock, brightness/volume swipes)
+        // Unified Gesture Arena (single-tap, fast cumulative double-tap seek, hold+slide speed, slide-down lock, brightness/volume)
         if (!uiState.isInPipMode) {
             PlayerGestureLayer(
                 uiState = uiState,
                 onSingleTap = onSingleTap,
-                onDoubleTapSeek = onSeekBy,
+                onDoubleTapSeekTo = onDoubleTapSeekTo,
                 onBeginHoldSpeed = onBeginHoldSpeed,
                 onUpdateHoldSpeed = onUpdateHoldSpeed,
                 onEndHoldSpeed = onEndHoldSpeed,
@@ -407,7 +426,7 @@ fun PlayerScreen(
         // Buffering spinner
         if (uiState.isBuffering && !uiState.isInPipMode) {
             CircularProgressIndicator(
-                color = CinemaRed,
+                color = accent,
                 strokeWidth = 3.dp,
                 modifier = Modifier
                     .size(44.dp)
@@ -446,7 +465,7 @@ fun PlayerScreen(
                         Surface(
                             onClick = onToggleDecoder,
                             shape = RoundedCornerShape(12.dp),
-                            color = CinemaRed,
+                            color = accent,
                             modifier = Modifier.height(48.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -468,399 +487,373 @@ fun PlayerScreen(
             }
         }
 
-        // Auto-hiding Player Chrome (Header + Seek Bar + Action Icons + Screen Lock Icon)
+        // Compact Top Bar Overlay (wraps only a short strip from the top edge — never covers whole screen!)
         AnimatedVisibility(
-            visible = uiState.isControlsVisible && !uiState.isScreenLocked && !uiState.isInPipMode,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(240)),
-            modifier = Modifier.fillMaxSize()
+            visible = uiState.isControlsVisible && !uiState.isScreenLocked && !uiState.isInPipMode && !uiState.isCustomizingLayout,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Top Header (Red indicator shows current video folder/location!)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .background(Brush.verticalGradient(listOf(PlayerScrimTop, Color.Transparent)))
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("player_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
                         )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondary)
-                            )
-                            Text(
-                                text = (uiState.currentVideo?.folderName ?: "Easy player").uppercase(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                    )
+                    .displayCutoutPadding()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("player_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = Color.White
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                        )
                         Text(
-                            text = uiState.currentVideo?.title ?: "",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            text = (uiState.currentVideo?.folderName ?: "Easy player").uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Text(
+                        text = uiState.currentVideo?.title ?: "",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
 
-                    // Dynamic user-customized Top Bar actions (horizontally scrollable if crowded)
-                    Row(
-                        modifier = Modifier
-                            .widthIn(max = 260.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        uiState.controlLayout.topBar.forEach { action ->
-                            when (action) {
-                                PlayerControlAction.DECODER -> {
-                                    Surface(
-                                        onClick = { dispatchControlAction(action) },
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color.White.copy(alpha = 0.14f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (uiState.decoderMode.badge == "SW") accent else Color.White.copy(alpha = 0.35f)
-                                        ),
-                                        modifier = Modifier
-                                            .padding(horizontal = 2.dp)
-                                            .height(48.dp)
-                                            .testTag("decoder_toggle_button")
+                // Optional user-customized Top Bar shortcut logos
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 240.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    uiState.controlLayout.topBar.forEach { action ->
+                        when (action) {
+                            PlayerControlAction.DECODER -> {
+                                // Minimal borderless HW/SW badge inside an accessible 48.dp touch target
+                                Surface(
+                                    onClick = { dispatchControlAction(action) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Transparent,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("decoder_toggle_button")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
                                     ) {
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier.padding(horizontal = 10.dp)
-                                        ) {
-                                            Text(
-                                                text = uiState.decoderMode.badge,
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = if (uiState.decoderMode.badge == "SW") accent else Color.White
-                                            )
-                                        }
-                                    }
-                                }
-                                PlayerControlAction.ROTATE_LOCK -> {
-                                    IconButton(
-                                        onClick = { dispatchControlAction(action) },
-                                        modifier = Modifier.testTag("top_action_rotate_lock")
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.size(24.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.ScreenRotation,
-                                                contentDescription = if (uiState.isAutoRotateLocked) "Auto-rotate locked" else "Auto-rotate unlocked",
-                                                tint = if (uiState.isAutoRotateLocked) accent else Color.White,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                            if (uiState.isAutoRotateLocked) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(13.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color.Black.copy(alpha = 0.88f)),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Lock,
-                                                        contentDescription = null,
-                                                        tint = accent,
-                                                        modifier = Modifier.size(9.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                else -> {
-                                    val isActive = when (action) {
-                                        PlayerControlAction.ORIENTATION_FLIP -> uiState.orientationOption != OrientationOption.AUTO
-                                        PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled
-                                        PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive
-                                        PlayerControlAction.MUTE -> uiState.isMuted
-                                        PlayerControlAction.AUDIO_SUBTITLE -> uiState.audioDelayMs != 0L || uiState.subtitleDelayMs != 0L
-                                        PlayerControlAction.ASPECT_RATIO -> uiState.aspectRatioMode != AspectRatioMode.DEFAULT
-                                        else -> false
-                                    }
-                                    val icon = when (action) {
-                                        PlayerControlAction.ORIENTATION_FLIP -> if (isCurrentlyLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape
-                                        PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
-                                        else -> iconForControlAction(action)
-                                    }
-                                    val tag = when (action) {
-                                        PlayerControlAction.SCREEN_LOCK -> "lock_screen_button"
-                                        PlayerControlAction.PIP -> "pip_button"
-                                        else -> "top_action_${action.name.lowercase()}"
-                                    }
-                                    IconButton(
-                                        onClick = { dispatchControlAction(action) },
-                                        modifier = Modifier.testTag(tag)
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = action.label,
-                                            tint = if (isActive) accent else Color.White
+                                        Text(
+                                            text = uiState.decoderMode.badge,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
                                         )
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { onOpenPopup(PlayerPopup.MORE_TOOLS) },
-                        modifier = Modifier.testTag("more_tools_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = "More tools",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-                // Bottom Control Deck: Red Seek Bar + Transport + Dedicated Feature Logos
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, PlayerScrimBottom)))
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // Timestamps + A-B / Sleep indicators
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = FormatUtils.formatDuration(uiState.positionMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (uiState.hasLoop) {
-                                Text("A–B LOOP", style = MaterialTheme.typography.labelSmall, color = CinemaRed)
-                            }
-                            uiState.sleepRemainingSec?.let { sec ->
-                                Text("SLEEP ${FormatUtils.formatDuration(sec * 1000L)}", style = MaterialTheme.typography.labelSmall, color = CinemaRed)
-                            }
-                            if (uiState.playbackSpeed != 1.0f && !uiState.isSpeedLocked) {
-                                Text(FormatUtils.formatSpeed(uiState.playbackSpeed), style = MaterialTheme.typography.labelSmall, color = CinemaRed)
-                            }
-                        }
-                        Text(
-                            text = FormatUtils.formatDuration(uiState.durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                    }
-
-                    // Custom Red Seek Bar with buffered track and A-B loop marker flags
-                    RedCinemaSeekBar(
-                        positionMs = uiState.positionMs,
-                        bufferedMs = uiState.bufferedMs,
-                        durationMs = uiState.durationMs,
-                        loopStartMs = uiState.loopStartMs,
-                        loopEndMs = uiState.loopEndMs,
-                        onSeek = onSeekTo,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp)
-                            .testTag("player_seek_bar")
-                    )
-
-                    // Main Transport + Feature Logo Strip
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        // Left: Audio & Subtitle logo
-                        PlayerDockIcon(
-                            icon = Icons.Outlined.Subtitles,
-                            label = "Audio/Sub",
-                            active = uiState.audioDelayMs != 0L || uiState.subtitleDelayMs != 0L || uiState.activePopup == PlayerPopup.AUDIO_SUBTITLE,
-                            onClick = { onOpenPopup(PlayerPopup.AUDIO_SUBTITLE) },
-                            tag = "audio_subtitle_button"
-                        )
-
-                        // Prev / Play-Pause / Next
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            IconButton(
-                                onClick = onPrev,
-                                enabled = uiState.hasPrev || uiState.positionMs > 4_000L,
-                                modifier = Modifier.testTag("prev_video_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipPrevious,
-                                    contentDescription = "Previous",
-                                    tint = if (uiState.hasPrev || uiState.positionMs > 4_000L) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                            Surface(
-                                onClick = onTogglePlayPause,
-                                shape = CircleShape,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .testTag("play_pause_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = if (uiState.isPlaying) "Pause" else "Play",
-                                        tint = Color.Black,
-                                        modifier = Modifier.size(30.dp)
+                            PlayerControlAction.ROTATE_LOCK -> {
+                                IconButton(
+                                    onClick = { dispatchControlAction(action) },
+                                    modifier = Modifier.testTag("top_action_rotate_lock")
+                                ) {
+                                    VlcRotateLockIcon(
+                                        locked = uiState.isAutoRotateLocked,
+                                        tint = Color.White,
+                                        size = 20.dp
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = onNext,
-                                enabled = uiState.hasNext,
-                                modifier = Modifier.testTag("next_video_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.SkipNext,
-                                    contentDescription = "Next",
-                                    tint = if (uiState.hasNext) Color.White else Color.White.copy(alpha = 0.35f),
-                                    modifier = Modifier.size(30.dp)
-                                )
-                            }
-                        }
-
-                        // Right: Aspect Ratio logo (Tap = cycle next, Hold = glassy selector popup)
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .widthIn(min = 56.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .combinedClickable(
-                                    onClick = onCycleAspectRatio,
-                                    onLongClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onOpenPopup(PlayerPopup.ASPECT_RATIO)
-                                    }
-                                )
-                                .padding(horizontal = 8.dp)
-                                .testTag("aspect_ratio_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AspectRatio,
-                                contentDescription = "Aspect ratio (tap to cycle, hold for menu)",
-                                tint = if (uiState.aspectRatioMode != AspectRatioMode.DEFAULT) CinemaRed else Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = uiState.aspectRatioMode.shortLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (uiState.aspectRatioMode != AspectRatioMode.DEFAULT) CinemaRed else Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-
-                    // Secondary customizable logo strip below video + fixed Menu button
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            uiState.controlLayout.bottomBar.forEach { action ->
-                                when (action) {
-                                    PlayerControlAction.ROTATE_LOCK -> {
-                                        AutoRotateLockDockIcon(
-                                            locked = uiState.isAutoRotateLocked,
-                                            onClick = { dispatchControlAction(action) },
-                                            tag = "auto_rotate_lock_button"
-                                        )
-                                    }
-                                    else -> {
-                                        val label = when (action) {
-                                            PlayerControlAction.ORIENTATION_FLIP -> if (isCurrentlyLandscape) "Vertical" else "Horizontal"
-                                            PlayerControlAction.MUTE -> if (uiState.isMuted) "Muted" else "Sound"
-                                            PlayerControlAction.DECODER -> "${uiState.decoderMode.badge} Dec"
-                                            PlayerControlAction.ASPECT_RATIO -> uiState.aspectRatioMode.shortLabel
-                                            else -> action.shortLabel
-                                        }
-                                        val active = when (action) {
-                                            PlayerControlAction.ORIENTATION_FLIP -> uiState.orientationOption != OrientationOption.AUTO
-                                            PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled || uiState.activePopup == PlayerPopup.EQUALIZER
-                                            PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive || uiState.activePopup == PlayerPopup.ENHANCER
-                                            PlayerControlAction.MUTE -> uiState.isMuted
-                                            PlayerControlAction.DECODER -> uiState.decoderMode.badge == "SW"
-                                            PlayerControlAction.AUDIO_SUBTITLE -> uiState.audioDelayMs != 0L || uiState.subtitleDelayMs != 0L
-                                            PlayerControlAction.ASPECT_RATIO -> uiState.aspectRatioMode != AspectRatioMode.DEFAULT
-                                            else -> false
-                                        }
-                                        val icon = when (action) {
-                                            PlayerControlAction.ORIENTATION_FLIP -> if (isCurrentlyLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape
-                                            PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
-                                            else -> iconForControlAction(action)
-                                        }
-                                        val tag = when (action) {
-                                            PlayerControlAction.ORIENTATION_FLIP -> "orientation_flip_button"
-                                            PlayerControlAction.EQUALIZER -> "equalizer_button"
-                                            else -> "bottom_action_${action.name.lowercase()}"
-                                        }
-                                        PlayerDockIcon(
-                                            icon = icon,
-                                            label = label,
-                                            active = active,
-                                            onClick = { dispatchControlAction(action) },
-                                            tag = tag
-                                        )
-                                    }
+                            else -> {
+                                val icon = when (action) {
+                                    PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
+                                    else -> iconForControlAction(action)
+                                }
+                                val isActive = when (action) {
+                                    PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled
+                                    PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive
+                                    PlayerControlAction.MUTE -> uiState.isMuted
+                                    else -> false
+                                }
+                                val tag = when (action) {
+                                    PlayerControlAction.SCREEN_LOCK -> "lock_screen_button"
+                                    PlayerControlAction.PIP -> "pip_button"
+                                    else -> "top_action_${action.name.lowercase()}"
+                                }
+                                IconButton(
+                                    onClick = { dispatchControlAction(action) },
+                                    modifier = Modifier.testTag(tag)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = action.label,
+                                        tint = if (isActive) Color.White else Color.White.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
                             }
                         }
-                        PlayerDockIcon(
-                            icon = Icons.Outlined.MoreHoriz,
-                            label = "Menu",
-                            active = uiState.enhancerSettings.isActive || uiState.activePopup == PlayerPopup.MORE_TOOLS || uiState.activePopup == PlayerPopup.CUSTOMIZE,
-                            onClick = { onOpenPopup(PlayerPopup.MORE_TOOLS) },
-                            tag = "bottom_menu_button"
+                    }
+                }
+
+                IconButton(
+                    onClick = { onOpenPopup(PlayerPopup.MORE_TOOLS) },
+                    modifier = Modifier.testTag("more_tools_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MoreVert,
+                        contentDescription = "More tools",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+
+        // Compact Bottom Control Deck (wraps only a short strip from the bottom edge — never covers whole screen!)
+        AnimatedVisibility(
+            visible = uiState.isControlsVisible && !uiState.isScreenLocked && !uiState.isInPipMode && !uiState.isCustomizingLayout,
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.56f), Color.Black.copy(alpha = 0.84f))
+                        )
+                    )
+                    .displayCutoutPadding()
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // Timestamps + A-B / Sleep indicators
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = FormatUtils.formatDuration(uiState.positionMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (uiState.hasLoop) {
+                            Text("A–B LOOP", style = MaterialTheme.typography.labelSmall, color = accent)
+                        }
+                        uiState.sleepRemainingSec?.let { sec ->
+                            Text("SLEEP ${FormatUtils.formatDuration(sec * 1000L)}", style = MaterialTheme.typography.labelSmall, color = accent)
+                        }
+                        if (uiState.playbackSpeed != 1.0f && !uiState.isSpeedLocked) {
+                            Text(FormatUtils.formatSpeed(uiState.playbackSpeed), style = MaterialTheme.typography.labelSmall, color = Color.White)
+                        }
+                    }
+                    Text(
+                        text = FormatUtils.formatDuration(uiState.durationMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                }
+
+                // Compact Red Seek Bar (uses secondary accent color)
+                RedCinemaSeekBar(
+                    positionMs = uiState.positionMs,
+                    bufferedMs = uiState.bufferedMs,
+                    durationMs = uiState.durationMs,
+                    loopStartMs = uiState.loopStartMs,
+                    loopEndMs = uiState.loopEndMs,
+                    onSeek = onSeekTo,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .testTag("player_seek_bar")
+                )
+
+                // Fixed Main Transport Row (Audio/Sub and Aspect Ratio anchored just above bottom strip!)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    PlayerDockIcon(
+                        icon = Icons.Outlined.Subtitles,
+                        label = "Audio/Sub",
+                        active = uiState.audioDelayMs != 0L || uiState.subtitleDelayMs != 0L || uiState.activePopup == PlayerPopup.AUDIO_SUBTITLE,
+                        onClick = { onOpenPopup(PlayerPopup.AUDIO_SUBTITLE) },
+                        tag = "audio_subtitle_button"
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        IconButton(
+                            onClick = onPrev,
+                            enabled = uiState.hasPrev || uiState.positionMs > 4_000L,
+                            modifier = Modifier.testTag("prev_video_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous",
+                                tint = if (uiState.hasPrev || uiState.positionMs > 4_000L) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = onTogglePlayPause,
+                            shape = CircleShape,
+                            color = Color.White,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("play_pause_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (uiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (uiState.isPlaying) "Pause" else "Play",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onNext,
+                            enabled = uiState.hasNext,
+                            modifier = Modifier.testTag("next_video_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Next",
+                                tint = if (uiState.hasNext) Color.White else Color.White.copy(alpha = 0.35f),
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .widthIn(min = 52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .combinedClickable(
+                                onClick = onCycleAspectRatio,
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenPopup(PlayerPopup.ASPECT_RATIO)
+                                }
+                            )
+                            .padding(horizontal = 6.dp)
+                            .testTag("aspect_ratio_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AspectRatio,
+                            contentDescription = "Aspect ratio (tap to cycle, hold for menu)",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = uiState.aspectRatioMode.shortLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.88f)
                         )
                     }
                 }
+
+                // Shorter, sleek monochrome Bottom Bar shortcuts (Menu is now ONLY at the top right)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    uiState.controlLayout.bottomBar.forEach { action ->
+                        when (action) {
+                            PlayerControlAction.ROTATE_LOCK -> {
+                                AutoRotateLockDockIcon(
+                                    locked = uiState.isAutoRotateLocked,
+                                    onClick = { dispatchControlAction(action) },
+                                    tag = "auto_rotate_lock_button"
+                                )
+                            }
+                            else -> {
+                                val label = when (action) {
+                                    PlayerControlAction.MUTE -> if (uiState.isMuted) "Muted" else "Sound"
+                                    PlayerControlAction.DECODER -> uiState.decoderMode.badge
+                                    else -> action.shortLabel
+                                }
+                                val active = when (action) {
+                                    PlayerControlAction.EQUALIZER -> uiState.equalizerState.isEnabled || uiState.activePopup == PlayerPopup.EQUALIZER
+                                    PlayerControlAction.ENHANCER -> uiState.enhancerSettings.isActive || uiState.activePopup == PlayerPopup.ENHANCER
+                                    PlayerControlAction.MUTE -> uiState.isMuted
+                                    PlayerControlAction.DECODER -> uiState.decoderMode.badge == "SW"
+                                    else -> false
+                                }
+                                val icon = when (action) {
+                                    PlayerControlAction.MUTE -> if (uiState.isMuted) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp
+                                    else -> iconForControlAction(action)
+                                }
+                                val tag = when (action) {
+                                    PlayerControlAction.EQUALIZER -> "equalizer_button"
+                                    PlayerControlAction.ENHANCER -> "enhancer_button"
+                                    else -> "bottom_action_${action.name.lowercase()}"
+                                }
+                                PlayerDockIcon(
+                                    icon = icon,
+                                    label = label,
+                                    active = active,
+                                    onClick = { dispatchControlAction(action) },
+                                    tag = tag
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        // Live Drag-and-Drop Customization directly over the player screen
+        if (uiState.isCustomizingLayout && !uiState.isInPipMode) {
+            DragDropCustomizeOverlay(
+                layout = uiState.controlLayout,
+                onAddOrMoveToBar = onAddOrMoveControlToBar,
+                onRemoveFromBar = onRemoveControlFromBar,
+                onReorderBar = onReorderControlInBar,
+                onResetDefault = onResetControlLayout,
+                onDone = onExitCustomize
+            )
         }
 
         // Glassy HUD Toast (e.g. Aspect Ratio name, HW/SW switch, Sleep timer, Loop set)
@@ -870,8 +863,8 @@ fun PlayerScreen(
             exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 66.dp)
+                .displayCutoutPadding()
+                .padding(top = 56.dp)
         ) {
             GlassSurface(
                 forceDark = true,
@@ -913,27 +906,38 @@ fun PlayerScreen(
                         )
                     }
                     Spacer(Modifier.height(4.dp))
-                    Text("Saved", style = MaterialTheme.typography.labelSmall, color = CinemaRed)
+                    Text("Saved", style = MaterialTheme.typography.labelSmall, color = accent)
                 }
             }
         }
 
-        // Glassy Modal Popups Layer
+        // Glassy Modal Popups Layer (Menu anchors cleanly at top-right beneath the 3-dot icon)
         if (uiState.activePopup != PlayerPopup.NONE && !uiState.isInPipMode) {
+            val isTopRightMenu = uiState.activePopup == PlayerPopup.MORE_TOOLS
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.36f))
+                    .background(Color.Black.copy(alpha = if (isTopRightMenu) 0.2f else 0.36f))
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { onClosePopup() })
                     },
-                contentAlignment = Alignment.Center
+                contentAlignment = if (isTopRightMenu) Alignment.TopEnd else Alignment.Center
             ) {
                 // Stop clicks inside popups from dismissing backdrop
                 Box(
-                    modifier = Modifier.pointerInput(Unit) {
-                        detectTapGestures(onTap = {})
-                    }
+                    modifier = Modifier
+                        .then(
+                            if (isTopRightMenu) {
+                                Modifier
+                                    .displayCutoutPadding()
+                                    .padding(top = 50.dp, end = 12.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = {})
+                        }
                 ) {
                     when (uiState.activePopup) {
                         PlayerPopup.ASPECT_RATIO -> AspectRatioPopup(
@@ -980,17 +984,10 @@ fun PlayerScreen(
                             onClearLoop = onClearLoop,
                             onSelectSleepTimer = onSleepTimer,
                             onControlActionClick = dispatchControlAction,
-                            onCustomizeControls = { onOpenPopup(PlayerPopup.CUSTOMIZE) },
+                            onCustomizeControls = onEnterCustomize,
                             onDismiss = onClosePopup
                         )
-                        PlayerPopup.CUSTOMIZE -> CustomizeControlsDialog(
-                            layout = uiState.controlLayout,
-                            forceDark = true,
-                            onMoveAction = onMoveControlAction,
-                            onShiftAction = onShiftControlAction,
-                            onResetDefault = onResetControlLayout,
-                            onDismiss = onClosePopup
-                        )
+                        PlayerPopup.CUSTOMIZE -> Unit
                         PlayerPopup.QUEUE -> QueuePopup(
                             queue = uiState.queue,
                             currentIndex = uiState.currentIndex,
@@ -1014,52 +1011,29 @@ private fun AutoRotateLockDockIcon(
     onClick: () -> Unit,
     tag: String
 ) {
-    val accent = MaterialTheme.colorScheme.secondary
     Surface(
         onClick = onClick,
-        color = Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
+        color = if (locked) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .height(48.dp)
-            .widthIn(min = 56.dp)
+            .widthIn(min = 52.dp)
             .testTag(tag)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         ) {
-            Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.ScreenRotation,
-                    contentDescription = if (locked) "Auto-rotate locked" else "Auto-rotate unlocked",
-                    tint = if (locked) accent else Color.White,
-                    modifier = Modifier.size(22.dp)
-                )
-                if (locked) {
-                    Box(
-                        modifier = Modifier
-                            .size(13.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.88f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(9.dp)
-                        )
-                    }
-                }
-            }
+            VlcRotateLockIcon(
+                locked = locked,
+                tint = Color.White,
+                size = 18.dp
+            )
             Text(
-                text = if (locked) "Locked" else "Auto Rot",
+                text = if (locked) "Locked" else "Rotate",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (locked) accent else Color.White.copy(alpha = 0.8f),
+                color = if (locked) Color.White else Color.White.copy(alpha = 0.8f),
                 maxLines = 1
             )
         }
@@ -1074,31 +1048,30 @@ private fun PlayerDockIcon(
     onClick: () -> Unit,
     tag: String
 ) {
-    val accent = MaterialTheme.colorScheme.secondary
     Surface(
         onClick = onClick,
-        color = Color.Transparent,
-        shape = RoundedCornerShape(12.dp),
+        color = if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .height(48.dp)
-            .widthIn(min = 54.dp)
+            .widthIn(min = 50.dp)
             .testTag(tag)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 8.dp)
+            modifier = Modifier.padding(horizontal = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) accent else Color.White,
-                modifier = Modifier.size(21.dp)
+                tint = if (active) Color.White else Color.White.copy(alpha = 0.88f),
+                modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (active) accent else Color.White.copy(alpha = 0.8f),
+                color = if (active) Color.White else Color.White.copy(alpha = 0.78f),
                 maxLines = 1
             )
         }

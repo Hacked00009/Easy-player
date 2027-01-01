@@ -85,7 +85,6 @@ import com.example.R
 import com.example.data.SortOption
 import com.example.data.ThemeMode
 import com.example.data.VideoItem
-import com.example.ui.theme.CinemaRed
 import com.example.ui.theme.LocalGlassPalette
 
 @Composable
@@ -152,7 +151,7 @@ fun LibraryScreen(
                             Text(
                                 text = "FOLDER",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = CinemaRed
+                                color = MaterialTheme.colorScheme.secondary
                             )
                             Text(
                                 text = uiState.selectedFolder,
@@ -322,16 +321,16 @@ fun LibraryScreen(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TabPill(
-                                label = "${stringResource(R.string.tab_videos)} (${uiState.videos.size})",
-                                selected = uiState.activeTab == LibraryTab.VIDEOS,
-                                onClick = { onSelectTab(LibraryTab.VIDEOS) },
-                                tag = "tab_videos"
-                            )
-                            TabPill(
                                 label = "${stringResource(R.string.tab_folders)} (${uiState.folders.size})",
                                 selected = uiState.activeTab == LibraryTab.FOLDERS,
                                 onClick = { onSelectTab(LibraryTab.FOLDERS) },
                                 tag = "tab_folders"
+                            )
+                            TabPill(
+                                label = "${stringResource(R.string.tab_videos)} (${uiState.videos.size})",
+                                selected = uiState.activeTab == LibraryTab.VIDEOS,
+                                onClick = { onSelectTab(LibraryTab.VIDEOS) },
+                                tag = "tab_videos"
                             )
                         }
 
@@ -357,7 +356,7 @@ fun LibraryScreen(
                                             text = {
                                                 Text(
                                                     text = option.label,
-                                                    color = if (option == uiState.sortOption) CinemaRed else MaterialTheme.colorScheme.onSurface
+                                                    color = if (option == uiState.sortOption) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface
                                                 )
                                             },
                                             onClick = {
@@ -424,9 +423,9 @@ fun LibraryScreen(
                     uiState.activeTab == LibraryTab.FOLDERS && uiState.selectedFolder == null -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 300.dp),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             items(uiState.folders, key = { it.name }) { folder ->
@@ -440,34 +439,34 @@ fun LibraryScreen(
 
                     else -> {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 320.dp),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 28.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            columns = GridCells.Adaptive(minSize = 300.dp),
+                            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             if (uiState.selectedFolder == null && uiState.searchQuery.isBlank() && uiState.continueWatching.isNotEmpty()) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Column(modifier = Modifier.padding(bottom = 10.dp)) {
+                                    Column(modifier = Modifier.padding(bottom = 8.dp)) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.padding(bottom = 10.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.padding(bottom = 6.dp)
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(7.dp)
+                                                    .size(6.dp)
                                                     .clip(CircleShape)
                                                     .background(MaterialTheme.colorScheme.secondary)
                                             )
                                             Text(
                                                 text = stringResource(R.string.continue_watching),
-                                                style = MaterialTheme.typography.titleLarge,
+                                                style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onBackground
                                             )
                                         }
                                         LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             items(uiState.continueWatching, key = { "cw_${it.uriString}" }) { item ->
                                                 ContinueWatchingCard(
@@ -620,7 +619,7 @@ private fun EmptyLibraryView(
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = CinemaRed,
+                            tint = MaterialTheme.colorScheme.secondary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.width(8.dp))

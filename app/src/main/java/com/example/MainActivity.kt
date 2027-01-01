@@ -21,9 +21,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.library.LibraryScreen
 import com.example.ui.library.LibraryViewModel
+import com.example.ui.player.DragDropCustomizeOverlay
 import com.example.ui.player.PlayerScreen
 import com.example.ui.player.PlayerViewModel
 import com.example.ui.settings.SettingsScreen
@@ -49,8 +60,9 @@ class MainActivity : ComponentActivity() {
             val exoPlayer by playerViewModel.activePlayer.collectAsStateWithLifecycle()
             var showingPlayer by rememberSaveable { mutableStateOf(false) }
             var showingSettings by rememberSaveable { mutableStateOf(false) }
+            var customizingFromSettings by rememberSaveable { mutableStateOf(false) }
 
-            isInPlayerRoute = showingPlayer
+            isInPlayerRoute = showingPlayer || customizingFromSettings
 
             val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Manifest.permission.READ_MEDIA_VIDEO
@@ -137,9 +149,34 @@ class MainActivity : ComponentActivity() {
             EasyPlayerTheme(
                 themeMode = libState.themeMode,
                 accentOption = prefs.accentColor,
-                forceDarkSystemBars = showingPlayer
+                forceDarkSystemBars = showingPlayer || customizingFromSettings
             ) {
-                if (showingPlayer) {
+                if (customizingFromSettings) {
+                    BackHandler { customizingFromSettings = false }
+                    DisposableEffect(Unit) {
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        controller.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(WindowInsetsCompat.Type.systemBars())
+                        onDispose {
+                            controller.show(WindowInsetsCompat.Type.systemBars())
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black)
+                    ) {
+                        DragDropCustomizeOverlay(
+                            layout = prefs.controlLayout,
+                            onAddOrMoveToBar = playerViewModel::addOrMoveControlToBar,
+                            onRemoveFromBar = playerViewModel::removeControlFromBar,
+                            onReorderBar = playerViewModel::reorderControlInBar,
+                            onResetDefault = playerViewModel::resetControlLayout,
+                            onDone = { customizingFromSettings = false }
+                        )
+                    }
+                } else if (showingPlayer) {
                     PlayerScreen(
                         uiState = playerState,
                         exoPlayer = exoPlayer,
@@ -151,6 +188,9 @@ class MainActivity : ComponentActivity() {
                         onPrev = playerViewModel::playPrevious,
                         onNext = playerViewModel::playNext,
                         onSeekTo = playerViewModel::seekTo,
+                        onDoubleTapSeekTo = { target ->
+                            playerViewModel.seekTo(target, wakeControls = false)
+                        },
                         onSeekBy = playerViewModel::seekBy,
                         onSingleTap = playerViewModel::toggleControlsVisibility,
                         onBeginHoldSpeed = playerViewModel::beginHoldSpeed,
@@ -201,8 +241,11 @@ class MainActivity : ComponentActivity() {
                         onToggleMute = playerViewModel::toggleMute,
                         onSelectQueueIndex = playerViewModel::playQueueIndex,
                         onEnterPip = { enterEasyPip() },
-                        onMoveControlAction = playerViewModel::moveControlAction,
-                        onShiftControlAction = playerViewModel::shiftControlAction,
+                        onEnterCustomize = playerViewModel::enterCustomizeMode,
+                        onExitCustomize = playerViewModel::exitCustomizeMode,
+                        onAddOrMoveControlToBar = playerViewModel::addOrMoveControlToBar,
+                        onRemoveControlFromBar = playerViewModel::removeControlFromBar,
+                        onReorderControlInBar = playerViewModel::reorderControlInBar,
                         onResetControlLayout = playerViewModel::resetControlLayout
                     )
                 } else if (showingSettings) {
@@ -215,6 +258,7 @@ class MainActivity : ComponentActivity() {
                         onAutoHideTimeoutChange = libraryViewModel::setAutoHideTimeoutMs,
                         onDoubleTapSeekChange = libraryViewModel::setDoubleTapSeekSec,
                         onShowHiddenChange = libraryViewModel::setShowHiddenMedia,
+                        onDefaultLibraryViewChange = libraryViewModel::setDefaultLibraryView,
                         onSubtitleStyleChange = libraryViewModel::setSubtitleStyle,
                         onRescanVideos = {
                             val granted = ContextCompat.checkSelfPermission(
@@ -230,9 +274,9 @@ class MainActivity : ComponentActivity() {
                         onBrowseFolder = {
                             folderPicker.launch(null)
                         },
-                        onMoveControlAction = libraryViewModel::moveControlAction,
-                        onShiftControlAction = libraryViewModel::shiftControlAction,
-                        onResetControlLayout = libraryViewModel::resetControlLayout
+                        onCustomizeOnPlayerScreen = {
+                            customizingFromSettings = true
+                        }
                     )
                 } else {
                     LibraryScreen(
@@ -317,6 +361,16 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         playerViewModel.setInPipMode(isInPictureInPictureMode)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && isInPlayerRoute) {
+            val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            controller.systemBarsBehavior =
+                androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     override fun onStop() {

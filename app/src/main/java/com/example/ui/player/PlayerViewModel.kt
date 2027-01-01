@@ -62,6 +62,7 @@ data class PlayerUiState(
     val speedBeforeHold: Float = 1.0f,
     val isHoldingSpeed: Boolean = false,
     val isSpeedLocked: Boolean = false,
+    val showSpeedLockPill: Boolean = false,
     val lockedSpeedValue: Float = 1.0f,
     val speedLockArmProgress: Float = 0f, // 0f..1f as user drags down while holding
     val isControlsVisible: Boolean = true,
@@ -87,6 +88,8 @@ data class PlayerUiState(
     val isAutoRotateLocked: Boolean = false,
     val doubleTapSeekSec: Int = 10,
     val controlLayout: com.example.data.PlayerControlLayout = com.example.data.PlayerControlLayout.Default,
+    val isCustomizingLayout: Boolean = false,
+    val initialVideoIsLandscape: Boolean? = null,
     val isInPipMode: Boolean = false,
     val hudToast: String? = null,
     val errorMessage: String? = null,
@@ -115,12 +118,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private var autoHideJob: Job? = null
     private var unlockHintHideJob: Job? = null
+    private var speedLockPillHideJob: Job? = null
     private var hudToastJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var screenshotHideJob: Job? = null
     private var tickerJob: Job? = null
     private var lastSaveTimeMs: Long = 0L
     private var autoHideTimeoutMs: Long = 3500L
+    private var autoSwFallbackTriedForCurrent: Boolean = false
 
     private var parsedExternalCues: List<TimedSubtitleCue> = emptyList()
     private val delayedEmbeddedCues = ArrayDeque<Pair<Long, String>>()
@@ -185,8 +190,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
-            _uiState.update {
-                it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val isLandscapeVideo = videoSize.width >= videoSize.height
+                _uiState.update {
+                    it.copy(
+                        videoWidth = videoSize.width,
+                        videoHeight = videoSize.height,
+                        initialVideoIsLandscape = it.initialVideoIsLandscape ?: isLandscapeVideo
+                    )
+                }
             }
         }
 
@@ -209,6 +221,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         override fun onPlayerError(error: PlaybackException) {
+            val st = _uiState.value
+            val isDecoderIssue = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+            if (isDecoderIssue && st.decoderMode == DecoderMode.HW && !autoSwFallbackTriedForCurrent && st.currentVideo != null) {
+                autoSwFallbackTriedForCurrent = true
+                selectDecoderMode(DecoderMode.SW)
+                showToast("Switched to SW decoder for compatibility")
+                return
+            }
             val message = engine.formatFriendlyError(error)
             _uiState.update {
                 it.copy(
@@ -237,7 +259,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         startTicker()
     }
 
-    fun openVideo(video: VideoItem, queue: List<VideoItem>) {
+    fun openVideo(
+        video: VideoItem,
+        queue: List<VideoItem>,
+        startInCustomizeMode: Boolean = false
+    ) {
         val safeQueue = if (queue.isEmpty()) listOf(video) else queue
         val idx = safeQueue.indexOfFirst { it.uriString == video.uriString }.coerceAtLeast(0)
 
@@ -265,7 +291,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             exo.addListener(playerListener)
             _activePlayer.value = exo
 
+            val savedExtSubName = savedExtSub?.let { mediaRepo.resolveDisplayName(Uri.parse(it)) }
+            val savedExtSubLang = savedExtSubName?.let { EasyPlayerEngine.guessLanguageFromFilename(it) }
+
             val defaultMode = prefs.defaultDecoder
+            autoSwFallbackTriedForCurrent = false
+            val knownIsLandscape = if (video.width > 0 && video.height > 0) video.width >= video.height else null
             _uiState.update {
                 it.copy(
                     currentVideo = video,
@@ -278,7 +309,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     audioDelayMs = savedAudioDelay,
                     subtitleDelayMs = savedSubDelay,
                     externalSubtitleUri = savedExtSub,
-                    externalSubtitleName = savedExtSub?.substringAfterLast('/')?.substringAfterLast("%2F"),
+                    externalSubtitleName = savedExtSubName,
                     playbackSpeed = 1.0f,
                     isSpeedLocked = false,
                     isHoldingSpeed = false,
@@ -286,6 +317,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     loopEndMs = null,
                     isControlsVisible = true,
                     isScreenLocked = false,
+                    isCustomizingLayout = startInCustomizeMode,
+                    initialVideoIsLandscape = knownIsLandscape,
                     activePopup = PlayerPopup.NONE,
                     errorMessage = null,
                     activeSubtitleText = ""
@@ -308,15 +341,21 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     title = video.title,
                     startPositionMs = savedPos,
                     externalSubtitleUri = savedExtSub,
+                    externalSubtitleLabel = savedExtSubName,
+                    externalSubtitleLanguage = savedExtSubLang,
                     autoPlay = true,
                     playbackSpeed = 1.0f
                 )
             }
 
-            if (savedPos > 1_500L) {
+            if (savedPos > 1_500L && !startInCustomizeMode) {
                 showToast("Resumed at ${FormatUtils.formatDuration(savedPos)}")
             }
-            scheduleAutoHide()
+            if (startInCustomizeMode) {
+                autoHideJob?.cancel()
+            } else {
+                scheduleAutoHide()
+            }
         }
     }
 
@@ -356,18 +395,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         onUserInteraction()
     }
 
-    fun seekTo(positionMs: Long) {
+    fun seekTo(positionMs: Long, wakeControls: Boolean = true) {
         val dur = _uiState.value.durationMs
         val target = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         engine.player.seekTo(target)
         delayedEmbeddedCues.clear()
         _uiState.update { it.copy(positionMs = target) }
-        onUserInteraction()
+        if (wakeControls) {
+            onUserInteraction()
+        }
     }
 
-    fun seekBy(deltaMs: Long) {
+    fun seekBy(deltaMs: Long, wakeControls: Boolean = true) {
         val current = engine.player.currentPosition
-        seekTo(current + deltaMs)
+        seekTo(current + deltaMs, wakeControls = wakeControls)
     }
 
     fun toggleMute() {
@@ -410,17 +451,61 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         openPopup(PlayerPopup.DECODER)
     }
 
-    fun moveControlAction(action: com.example.data.PlayerControlAction, slot: com.example.data.ControlSlot) {
+    fun enterCustomizeMode() {
+        autoHideJob?.cancel()
+        val exo = _activePlayer.value
+        if (exo?.isPlaying == true) {
+            exo.pause()
+        }
+        _uiState.update {
+            it.copy(
+                activePopup = PlayerPopup.NONE,
+                isCustomizingLayout = true,
+                isControlsVisible = true
+            )
+        }
+    }
+
+    fun exitCustomizeMode() {
+        _uiState.update {
+            it.copy(
+                isCustomizingLayout = false,
+                isControlsVisible = true
+            )
+        }
+        scheduleAutoHide()
+    }
+
+    fun addOrMoveControlToBar(
+        action: com.example.data.PlayerControlAction,
+        slot: com.example.data.ControlSlot,
+        insertIndex: Int?
+    ) {
         viewModelScope.launch {
-            val updated = _uiState.value.controlLayout.moveAction(action, slot)
+            val updated = _uiState.value.controlLayout.addOrMoveToBar(action, slot, insertIndex)
             _uiState.update { it.copy(controlLayout = updated) }
             prefsRepo.setControlLayout(updated)
         }
     }
 
-    fun shiftControlAction(action: com.example.data.PlayerControlAction, delta: Int) {
+    fun removeControlFromBar(
+        action: com.example.data.PlayerControlAction,
+        slot: com.example.data.ControlSlot
+    ) {
         viewModelScope.launch {
-            val updated = _uiState.value.controlLayout.shiftAction(action, delta)
+            val updated = _uiState.value.controlLayout.removeFromBar(action, slot)
+            _uiState.update { it.copy(controlLayout = updated) }
+            prefsRepo.setControlLayout(updated)
+        }
+    }
+
+    fun reorderControlInBar(
+        slot: com.example.data.ControlSlot,
+        fromIndex: Int,
+        toIndex: Int
+    ) {
+        viewModelScope.launch {
+            val updated = _uiState.value.controlLayout.reorderBar(slot, fromIndex, toIndex)
             _uiState.update { it.copy(controlLayout = updated) }
             prefsRepo.setControlLayout(updated)
         }
@@ -471,14 +556,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (lockSpeed) {
             val locked = st.playbackSpeed.coerceIn(0.5f, 6.0f)
             engine.setSpeed(locked)
+            speedLockPillHideJob?.cancel()
             _uiState.update {
                 it.copy(
                     isHoldingSpeed = false,
                     isSpeedLocked = true,
+                    showSpeedLockPill = true,
                     lockedSpeedValue = locked,
                     playbackSpeed = locked,
                     speedLockArmProgress = 0f
                 )
+            }
+            speedLockPillHideJob = viewModelScope.launch {
+                delay(2_200L)
+                _uiState.update { it.copy(showSpeedLockPill = false) }
             }
             showToast("Speed locked at ${FormatUtils.formatSpeed(locked)}")
         } else if (st.isSpeedLocked) {
@@ -505,10 +596,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun unlockSpeed() {
+        speedLockPillHideJob?.cancel()
         engine.setSpeed(1.0f)
         _uiState.update {
             it.copy(
                 isSpeedLocked = false,
+                showSpeedLockPill = false,
                 lockedSpeedValue = 1.0f,
                 playbackSpeed = 1.0f,
                 speedBeforeHold = 1.0f,
@@ -560,7 +653,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val cues = SubtitleSyncParser.parseFromUri(getApplication(), uri)
             parsedExternalCues = cues
-            val subName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast("%2F") ?: "External Subtitle"
+            val subName = mediaRepo.resolveDisplayName(uri) ?: "External Subtitle"
+            val subLang = EasyPlayerEngine.guessLanguageFromFilename(subName)
 
             // Also attach via Media3 so non-SRT formats like ASS/SSA/TTML render natively
             val pos = engine.player.currentPosition
@@ -570,6 +664,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 title = video.title,
                 startPositionMs = pos,
                 externalSubtitleUri = uri.toString(),
+                externalSubtitleLabel = subName,
+                externalSubtitleLanguage = subLang,
                 autoPlay = wasPlaying,
                 playbackSpeed = _uiState.value.playbackSpeed
             )
@@ -995,6 +1091,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         tickerJob?.cancel()
         sleepTimerJob?.cancel()
         autoHideJob?.cancel()
+        speedLockPillHideJob?.cancel()
         engine.release()
         super.onCleared()
     }

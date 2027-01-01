@@ -56,13 +56,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.AccentColorOption
-import com.example.data.ControlSlot
 import com.example.data.DecoderMode
+import com.example.data.DefaultLibraryView
 import com.example.data.PlayerControlAction
 import com.example.data.SubtitleStyle
 import com.example.data.ThemeMode
 import com.example.data.prefs.UserPreferences
-import com.example.ui.components.CustomizeControlsDialog
 import com.example.ui.theme.LocalGlassPalette
 
 @Composable
@@ -75,24 +74,16 @@ fun SettingsScreen(
     onAutoHideTimeoutChange: (Long) -> Unit,
     onDoubleTapSeekChange: (Int) -> Unit,
     onShowHiddenChange: (Boolean) -> Unit,
+    onDefaultLibraryViewChange: (DefaultLibraryView) -> Unit,
     onSubtitleStyleChange: (SubtitleStyle) -> Unit,
     onRescanVideos: () -> Unit,
     onBrowseFolder: () -> Unit,
-    onMoveControlAction: (PlayerControlAction, ControlSlot) -> Unit,
-    onShiftControlAction: (PlayerControlAction, Int) -> Unit,
-    onResetControlLayout: () -> Unit
+    onCustomizeOnPlayerScreen: () -> Unit
 ) {
     val palette = LocalGlassPalette.current
     val accent = MaterialTheme.colorScheme.secondary
-    var showCustomizeDialog by remember { mutableStateOf(false) }
 
-    BackHandler {
-        if (showCustomizeDialog) {
-            showCustomizeDialog = false
-        } else {
-            onBack()
-        }
-    }
+    BackHandler(onBack = onBack)
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -333,6 +324,35 @@ fun SettingsScreen(
                                     )
                                 )
                             }
+
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Default Home View",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Choose which tab opens first when launching Easy player.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.onGlassMuted
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                DefaultLibraryView.entries.forEach { view ->
+                                    SelectableChip(
+                                        label = view.label,
+                                        selected = preferences.defaultLibraryView == view,
+                                        accent = accent,
+                                        onClick = { onDefaultLibraryViewChange(view) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("default_view_${view.name.lowercase()}")
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -383,9 +403,14 @@ fun SettingsScreen(
 
                             Spacer(Modifier.height(16.dp))
                             Text(
-                                text = "Double-Tap Seek Interval",
+                                text = "Double-Tap Seek Step",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Double-tap left or right to jump instantly, and keep tapping to skip further.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.onGlassMuted
                             )
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -407,7 +432,7 @@ fun SettingsScreen(
                         val layout = preferences.controlLayout
                         SettingsCard(title = "Player Controls Layout") {
                             Text(
-                                text = "Choose which logos appear on the Top Bar, Bottom Bar, or inside the Three-Dot Menu, and reorder them freely.",
+                                text = "Drag and drop logos directly on the player screen to pin shortcuts on the Top or Bottom Bar. All logos remain compulsory in Menu, and Audio/Sub & Aspect Ratio stay fixed above the bottom strip.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.onGlassMuted
                             )
@@ -417,10 +442,10 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
-                                    "Top Bar" to layout.topBar.size,
-                                    "Bottom Bar" to layout.bottomBar.size,
-                                    "Menu" to layout.menu.size
-                                ).forEach { (slotName, count) ->
+                                    "Top Bar" to "${layout.topBar.size}",
+                                    "Bottom Bar" to "${layout.bottomBar.size}",
+                                    "Menu (All)" to "${PlayerControlAction.entries.size}"
+                                ).forEach { (slotName, countText) ->
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.background,
@@ -432,7 +457,7 @@ fun SettingsScreen(
                                             modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
                                         ) {
                                             Text(
-                                                text = "$count",
+                                                text = countText,
                                                 style = MaterialTheme.typography.titleLarge,
                                                 fontWeight = FontWeight.Bold,
                                                 color = accent
@@ -448,7 +473,7 @@ fun SettingsScreen(
                             }
                             Spacer(Modifier.height(12.dp))
                             Surface(
-                                onClick = { showCustomizeDialog = true },
+                                onClick = onCustomizeOnPlayerScreen,
                                 shape = RoundedCornerShape(12.dp),
                                 color = accent.copy(alpha = 0.14f),
                                 border = BorderStroke(1.dp, accent),
@@ -470,7 +495,7 @@ fun SettingsScreen(
                                     )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
-                                        text = "Customize Player Logos",
+                                        text = "Customize on Player Screen",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -534,33 +559,6 @@ fun SettingsScreen(
                             )
                         }
                         Spacer(Modifier.height(24.dp))
-                    }
-                }
-            }
-
-            if (showCustomizeDialog) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = if (palette.isDark) 0.56f else 0.32f))
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { showCustomizeDialog = false })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier.pointerInput(Unit) {
-                            detectTapGestures(onTap = {})
-                        }
-                    ) {
-                        CustomizeControlsDialog(
-                            layout = preferences.controlLayout,
-                            forceDark = palette.isDark,
-                            onMoveAction = onMoveControlAction,
-                            onShiftAction = onShiftControlAction,
-                            onResetDefault = onResetControlLayout,
-                            onDismiss = { showCustomizeDialog = false }
-                        )
                     }
                 }
             }

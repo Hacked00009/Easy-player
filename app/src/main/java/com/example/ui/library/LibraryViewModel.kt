@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DefaultLibraryView
 import com.example.data.FolderGroup
 import com.example.data.SortOption
 import com.example.data.ThemeMode
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -29,7 +31,7 @@ data class LibraryUiState(
     val isScanning: Boolean = false,
     val hasMediaPermission: Boolean = false,
     val permissionRequested: Boolean = false,
-    val activeTab: LibraryTab = LibraryTab.VIDEOS,
+    val activeTab: LibraryTab = LibraryTab.FOLDERS,
     val selectedFolder: String? = null,
     val searchQuery: String = "",
     val isSearchOpen: Boolean = false,
@@ -44,6 +46,7 @@ data class LibraryUiState(
 class LibraryViewModel(application: Application) : AndroidViewModel(application) {
 
     private val mediaRepository = MediaRepository(application)
+    private val bundledDemoVideo: VideoItem by lazy { mediaRepository.buildBundledDemoVideo() }
     private val historyDao = EasyPlayerDatabase.getInstance(application).videoHistoryDao()
     private val prefsRepo = PreferencesRepository(application)
 
@@ -52,11 +55,20 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private val isScanning = MutableStateFlow(false)
     private val hasPermission = MutableStateFlow(false)
     private val permissionRequested = MutableStateFlow(false)
-    private val activeTab = MutableStateFlow(LibraryTab.VIDEOS)
+    private val activeTab = MutableStateFlow(LibraryTab.FOLDERS)
     private val selectedFolder = MutableStateFlow<String?>(null)
     private val searchQuery = MutableStateFlow("")
     private val isSearchOpen = MutableStateFlow(false)
     private val statusBanner = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch {
+            val savedView = prefsRepo.preferencesFlow.first().defaultLibraryView
+            if (selectedFolder.value == null) {
+                activeTab.value = if (savedView == DefaultLibraryView.VIDEOS) LibraryTab.VIDEOS else LibraryTab.FOLDERS
+            }
+        }
+    }
 
     val preferencesFlow: StateFlow<UserPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
@@ -104,10 +116,14 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     val uiState: StateFlow<LibraryUiState> = combine(coreMediaFlow, filterFlow) { media, filter ->
         val historyMap = media.history.associateBy { it.uriString }
 
-        // Merge MediaStore + user-picked SAF videos (deduplicated by URI)
+        // Merge MediaStore + user-picked SAF videos (deduplicated by URI).
+        // When no device videos are available (such as in a preview phone), include the built-in multi-language demo clip.
         val mergedByUri = LinkedHashMap<String, VideoItem>()
         media.picked.forEach { mergedByUri[it.uriString] = it }
         media.scanned.forEach { mergedByUri[it.uriString] = it }
+        if (mergedByUri.isEmpty()) {
+            mergedByUri[bundledDemoVideo.uriString] = bundledDemoVideo
+        }
 
         val enriched = mergedByUri.values.map { item ->
             val h = historyMap[item.uriString]
@@ -309,22 +325,19 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setShowHiddenMedia(show) }
     }
 
+    fun setDefaultLibraryView(view: DefaultLibraryView) {
+        viewModelScope.launch { prefsRepo.setDefaultLibraryView(view) }
+        if (selectedFolder.value == null) {
+            activeTab.value = if (view == DefaultLibraryView.VIDEOS) LibraryTab.VIDEOS else LibraryTab.FOLDERS
+        }
+    }
+
     fun setSubtitleStyle(style: com.example.data.SubtitleStyle) {
         viewModelScope.launch { prefsRepo.setSubtitleStyle(style) }
     }
 
-    fun moveControlAction(action: com.example.data.PlayerControlAction, slot: com.example.data.ControlSlot) {
-        viewModelScope.launch {
-            val updated = preferencesFlow.value.controlLayout.moveAction(action, slot)
-            prefsRepo.setControlLayout(updated)
-        }
-    }
-
-    fun shiftControlAction(action: com.example.data.PlayerControlAction, delta: Int) {
-        viewModelScope.launch {
-            val updated = preferencesFlow.value.controlLayout.shiftAction(action, delta)
-            prefsRepo.setControlLayout(updated)
-        }
+    fun getDemoVideoForCustomize(): VideoItem {
+        return uiState.value.videos.firstOrNull() ?: bundledDemoVideo
     }
 
     fun resetControlLayout() {

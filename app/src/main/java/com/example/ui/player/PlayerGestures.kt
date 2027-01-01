@@ -3,6 +3,7 @@ package com.example.ui.player
 import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,7 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,7 +61,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.FormatUtils
-import com.example.ui.theme.CinemaRed
+import com.example.data.PlayerPopup
 import com.example.ui.theme.GlassSurface
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,8 +70,9 @@ import kotlin.math.abs
 
 /**
  * Unified touch gesture arena supporting:
- * - Single tap: toggle controls (or show Unlock Screen button when locked)
- * - Double tap left/right: ±10s seek with cumulative counter
+ * - Single tap: toggle controls (or show Unlock Screen button when screen is locked)
+ * - Fast cumulative double-tap seek: double-tap left/right jumps instantly by doubleTapSeekSec (default 10s),
+ *   and every extra rapid tap on the same side adds another step immediately with zero lag
  * - Hold 500ms: jump to 2.0x speed; slide left/right adjusts 0.5x..6.0x; slide down locks speed
  * - Vertical drag (left half = brightness, right half = media volume)
  */
@@ -78,7 +80,7 @@ import kotlin.math.abs
 fun PlayerGestureLayer(
     uiState: PlayerUiState,
     onSingleTap: () -> Unit,
-    onDoubleTapSeek: (Long) -> Unit,
+    onDoubleTapSeekTo: (Long) -> Unit,
     onBeginHoldSpeed: () -> Unit,
     onUpdateHoldSpeed: (Float, Float) -> Unit,
     onEndHoldSpeed: (Boolean) -> Unit,
@@ -101,33 +103,74 @@ fun PlayerGestureLayer(
 
     var brightnessIndicator by remember { mutableStateOf<Float?>(null) }
     var volumeIndicator by remember { mutableStateOf<Float?>(null) }
-    var seekBadgeSeconds by remember { mutableIntStateOf(0) }
-    var seekBadgeIsForward by remember { mutableStateOf(true) }
-    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
-    var lastTapRight by remember { mutableStateOf(true) }
     var lastStepBucket by remember { mutableFloatStateOf(2.0f) }
 
-    var singleTapJob by remember { mutableStateOf<Job?>(null) }
-    var seekBadgeJob by remember { mutableStateOf<Job?>(null) }
+    // Instant cumulative double-tap seek state
+    var doubleTapSide by remember { mutableIntStateOf(0) } // -1 left, +1 right, 0 hidden
+    var cumulativeSeekSec by remember { mutableIntStateOf(0) }
+    var seekBaseTargetMs by remember { mutableLongStateOf(0L) }
+    var lastTapTimeMs by remember { mutableLongStateOf(0L) }
+    var lastTapSide by remember { mutableIntStateOf(0) }
+
     var levelHideJob by remember { mutableStateOf<Job?>(null) }
+    var singleTapJob by remember { mutableStateOf<Job?>(null) }
+    var doubleTapClearJob by remember { mutableStateOf<Job?>(null) }
 
     val lockThresholdPx = with(density) { 82.dp.toPx() }
     val touchSlopPx = with(density) { 10.dp.toPx() }
     val speedDragRangePx = with(density) { 210.dp.toPx() }
     val levelDragRangePx = with(density) { 220.dp.toPx() }
 
+    val doubleTapWindowMs = 290L
+    val singleTapDelayMs = 250L
+    val chainWindowMs = 850L
+
+    fun triggerInstantSeek(side: Int) {
+        val stepSec = currentState.doubleTapSeekSec.coerceAtLeast(5)
+        val stepMs = stepSec * 1000L
+        val durationMs = currentState.durationMs
+        val isContinuingChain = doubleTapSide == side
+
+        val nextTarget = if (isContinuingChain) {
+            seekBaseTargetMs + (side * stepMs)
+        } else {
+            currentState.positionMs + (side * stepMs)
+        }
+        val clamped = if (durationMs > 0L) {
+            nextTarget.coerceIn(0L, durationMs)
+        } else {
+            nextTarget.coerceAtLeast(0L)
+        }
+
+        seekBaseTargetMs = clamped
+        doubleTapSide = side
+        cumulativeSeekSec = if (isContinuingChain) cumulativeSeekSec + stepSec else stepSec
+
+        onDoubleTapSeekTo(clamped)
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+        doubleTapClearJob?.cancel()
+        doubleTapClearJob = scope.launch {
+            delay(chainWindowMs)
+            doubleTapSide = 0
+            cumulativeSeekSec = 0
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         // Touch interception layer
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(uiState.isScreenLocked) {
+                .pointerInput(uiState.isScreenLocked, uiState.isCustomizingLayout) {
+                    if (uiState.isCustomizingLayout) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val startX = down.position.x
                         val startY = down.position.y
                         val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                        val isLeftSide = startX < widthPx * 0.5f
+                        val tapSide = if (startX < widthPx * 0.5f) -1 else 1
+                        val isLeftSide = tapSide == -1
 
                         var movedBeyondSlop = false
                         var enteredHoldSpeed = false
@@ -144,6 +187,7 @@ fun PlayerGestureLayer(
                             scope.launch {
                                 delay(500L)
                                 if (!enteredVerticalLevel) {
+                                    singleTapJob?.cancel()
                                     enteredHoldSpeed = true
                                     onBeginHoldSpeed()
                                     speedAtHoldStart = currentState.lockedSpeedValue.takeIf { currentState.isSpeedLocked } ?: 2.0f
@@ -173,33 +217,27 @@ fun PlayerGestureLayer(
                                         volumeIndicator = null
                                     }
                                 } else if (!movedBeyondSlop) {
-                                    // Tap detection (single vs double-tap)
-                                    val now = System.currentTimeMillis()
-                                    val tapOnRight = startX >= widthPx * 0.5f
-                                    if (!uiState.isScreenLocked && now - lastTapTimeMs < 280L && lastTapRight == tapOnRight) {
+                                    if (uiState.isScreenLocked || currentState.activePopup != PlayerPopup.NONE) {
                                         singleTapJob?.cancel()
-                                        lastTapTimeMs = 0L
-                                        val stepSec = currentState.doubleTapSeekSec.coerceAtLeast(5)
-                                        val delta = if (tapOnRight) stepSec else -stepSec
-                                        onDoubleTapSeek(delta * 1000L)
-                                        seekBadgeIsForward = tapOnRight
-                                        seekBadgeSeconds = if (seekBadgeJob?.isActive == true && seekBadgeIsForward == tapOnRight) {
-                                            seekBadgeSeconds + stepSec
-                                        } else {
-                                            stepSec
-                                        }
-                                        seekBadgeJob?.cancel()
-                                        seekBadgeJob = scope.launch {
-                                            delay(750L)
-                                            seekBadgeSeconds = 0
-                                        }
+                                        onSingleTap()
                                     } else {
-                                        lastTapTimeMs = now
-                                        lastTapRight = tapOnRight
-                                        singleTapJob?.cancel()
-                                        singleTapJob = scope.launch {
-                                            if (!uiState.isScreenLocked) delay(240L)
-                                            onSingleTap()
+                                        val now = SystemClock.uptimeMillis()
+                                        val isContinuingBurst = doubleTapSide == tapSide && cumulativeSeekSec > 0
+                                        val isDoubleTap = lastTapSide == tapSide && (now - lastTapTimeMs) <= doubleTapWindowMs
+                                        if (isContinuingBurst || isDoubleTap) {
+                                            // Fire instant seek immediately — zero waiting!
+                                            singleTapJob?.cancel()
+                                            lastTapTimeMs = now
+                                            lastTapSide = tapSide
+                                            triggerInstantSeek(tapSide)
+                                        } else {
+                                            lastTapTimeMs = now
+                                            lastTapSide = tapSide
+                                            singleTapJob?.cancel()
+                                            singleTapJob = scope.launch {
+                                                delay(singleTapDelayMs)
+                                                onSingleTap()
+                                            }
                                         }
                                     }
                                 }
@@ -215,7 +253,6 @@ fun PlayerGestureLayer(
 
                             if (enteredHoldSpeed) {
                                 change.consume()
-                                // Horizontal slide adjusts speed across 0.5x..6.0x
                                 val speedDelta = (dx / speedDragRangePx) * 4.0f
                                 val nextSpeed = (speedAtHoldStart + speedDelta).coerceIn(0.5f, 6.0f)
                                 val bucket = Math.round(nextSpeed * 2f) / 2f
@@ -223,13 +260,12 @@ fun PlayerGestureLayer(
                                     lastStepBucket = bucket
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 }
-                                // Vertical downward slide locks speed at threshold
                                 val armProgress = (dy / lockThresholdPx).coerceIn(0f, 1f)
                                 lockArmed = dy >= lockThresholdPx
                                 onUpdateHoldSpeed(nextSpeed, armProgress)
                             } else if (!uiState.isScreenLocked && movedBeyondSlop && abs(dy) > abs(dx) * 1.25f) {
-                                // Enter vertical brightness/volume swipe
                                 holdTimerJob?.cancel()
+                                singleTapJob?.cancel()
                                 enteredVerticalLevel = true
                                 change.consume()
                                 val deltaFraction = -dy / levelDragRangePx
@@ -248,48 +284,44 @@ fun PlayerGestureLayer(
                                     volumeIndicator = newVolInt.toFloat() / maxVolume.toFloat()
                                     brightnessIndicator = null
                                 }
-                            } else if (movedBeyondSlop && abs(dx) > touchSlopPx && !enteredVerticalLevel) {
-                                // Cancel hold timer only if user drags horizontally before 500ms without holding
-                                if (abs(dx) > lockThresholdPx * 0.45f) {
-                                    holdTimerJob?.cancel()
-                                }
+                            } else if (movedBeyondSlop && abs(dx) > lockThresholdPx * 0.45f && !enteredVerticalLevel) {
+                                holdTimerJob?.cancel()
                             }
                         }
                     }
                 }
         )
 
-        // Double-tap seek feedback ripple pill
+        // Fast double-tap rewind indicator (left)
         AnimatedVisibility(
-            visible = seekBadgeSeconds > 0,
-            enter = fadeIn(tween(120)) + scaleIn(initialScale = 0.85f),
-            exit = fadeOut(tween(200)) + scaleOut(targetScale = 0.9f),
+            visible = doubleTapSide == -1 && cumulativeSeekSec > 0,
+            enter = fadeIn(tween(80)) + scaleIn(initialScale = 0.86f, animationSpec = tween(100)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(180)),
             modifier = Modifier
-                .align(if (seekBadgeIsForward) Alignment.CenterEnd else Alignment.CenterStart)
-                .padding(horizontal = 42.dp)
+                .align(Alignment.CenterStart)
+                .padding(start = 40.dp)
         ) {
-            GlassSurface(
-                forceDark = true,
-                shape = RoundedCornerShape(24.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (seekBadgeIsForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
-                        contentDescription = null,
-                        tint = CinemaRed,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Text(
-                        text = if (seekBadgeIsForward) "+${seekBadgeSeconds}s" else "-${seekBadgeSeconds}s",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                }
-            }
+            DoubleTapSeekBadge(
+                isForward = false,
+                seconds = cumulativeSeekSec,
+                modifier = Modifier.testTag("double_tap_rewind_badge")
+            )
+        }
+
+        // Fast double-tap forward indicator (right)
+        AnimatedVisibility(
+            visible = doubleTapSide == 1 && cumulativeSeekSec > 0,
+            enter = fadeIn(tween(80)) + scaleIn(initialScale = 0.86f, animationSpec = tween(100)),
+            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.92f, animationSpec = tween(180)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 40.dp)
+        ) {
+            DoubleTapSeekBadge(
+                isForward = true,
+                seconds = cumulativeSeekSec,
+                modifier = Modifier.testTag("double_tap_forward_badge")
+            )
         }
 
         // Glassy vertical Brightness indicator (left side)
@@ -331,10 +363,10 @@ fun PlayerGestureLayer(
             exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 48.dp)
+                .displayCutoutPadding()
+                .padding(top = 44.dp)
         ) {
             val isLockReady = uiState.speedLockArmProgress >= 0.99f
-            val accent = MaterialTheme.colorScheme.secondary
             GlassSurface(
                 forceDark = true,
                 strong = true,
@@ -349,7 +381,7 @@ fun PlayerGestureLayer(
                     Icon(
                         imageVector = Icons.Rounded.FastForward,
                         contentDescription = null,
-                        tint = accent,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -370,27 +402,32 @@ fun PlayerGestureLayer(
                             modifier = Modifier
                                 .fillMaxWidth(speedFrac)
                                 .fillMaxHeight()
-                                .background(accent)
+                                .background(MaterialTheme.colorScheme.secondary)
                         )
                     }
                     Icon(
                         imageVector = if (isLockReady) Icons.Rounded.Lock else Icons.Rounded.ArrowDownward,
                         contentDescription = if (isLockReady) "Release to lock" else "Slide down to lock",
-                        tint = if (isLockReady) accent else Color.White.copy(alpha = 0.7f),
+                        tint = if (isLockReady) Color.White else Color.White.copy(alpha = 0.7f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
             }
         }
 
-        // Persistent glassy Unlock Speed button when speed is locked (shows Lock icon + "Unlock")
+        // Auto-fading Unlock Speed pill: shown briefly after locking and whenever user touches screen (controls visible)
         AnimatedVisibility(
-            visible = uiState.isSpeedLocked && !uiState.isHoldingSpeed && !uiState.isInPipMode,
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f),
-            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
+            visible = uiState.isSpeedLocked &&
+                !uiState.isHoldingSpeed &&
+                !uiState.isInPipMode &&
+                !uiState.isCustomizingLayout &&
+                (uiState.isControlsVisible || uiState.showSpeedLockPill),
+            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f),
+            exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.92f),
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 72.dp, end = 20.dp)
+                .displayCutoutPadding()
+                .padding(top = 56.dp, end = 14.dp)
         ) {
             GlassSurface(
                 forceDark = true,
@@ -401,32 +438,33 @@ fun PlayerGestureLayer(
                     .testTag("unlock_speed_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Speed locked",
-                        tint = CinemaRed,
-                        modifier = Modifier.size(16.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = FormatUtils.formatSpeed(uiState.lockedSpeedValue),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
                         color = Color.White
                     )
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(14.dp)
+                            .height(12.dp)
                             .background(Color.White.copy(alpha = 0.28f))
                     )
                     Text(
                         text = "Unlock",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.9f)
                     )
                 }
             }
@@ -457,7 +495,7 @@ fun PlayerGestureLayer(
                     Icon(
                         imageVector = Icons.Rounded.LockOpen,
                         contentDescription = "Unlock screen",
-                        tint = CinemaRed,
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -467,6 +505,40 @@ fun PlayerGestureLayer(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DoubleTapSeekBadge(
+    isForward: Boolean,
+    seconds: Int,
+    modifier: Modifier = Modifier
+) {
+    GlassSurface(
+        forceDark = true,
+        shape = CircleShape,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier
+                .size(78.dp)
+                .padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = if (isForward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                contentDescription = if (isForward) "Forward $seconds seconds" else "Rewind $seconds seconds",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+            Text(
+                text = if (isForward) "+${seconds}s" else "−${seconds}s",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
         }
     }
 }
@@ -505,7 +577,7 @@ private fun VerticalGlassMeter(
                         .fillMaxWidth()
                         .fillMaxHeight(fraction.coerceIn(0.02f, 1f))
                         .clip(RoundedCornerShape(3.dp))
-                        .background(CinemaRed)
+                        .background(Color.White)
                 )
             }
             Text(

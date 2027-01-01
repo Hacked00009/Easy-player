@@ -17,7 +17,11 @@ val FogVariantLight = Color(0xFFE0E0E0)
 val SlateMuted = Color(0xFF5A5A5A)
 val HairlineLight = Color(0x1F000000)
 
-// Focal Red Accent — strictly reserved for seek bar, active header location, A-B markers, and active status badges
+// Focal Accent Tokens — Blue is the default signature secondary accent
+val CinemaBlue = Color(0xFF3B82F6)
+val CinemaBlueSoftDark = Color(0x333B82F6)
+val CinemaBlueSoftLight = Color(0x1A3B82F6)
+
 val CinemaRed = Color(0xFFE50914)
 val CinemaRedBright = Color(0xFFFF2D2D)
 val CinemaRedSoftDark = Color(0x33E50914)

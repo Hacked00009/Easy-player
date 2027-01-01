@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.AccentColorOption
 import com.example.data.DecoderMode
+import com.example.data.DefaultLibraryView
 import com.example.data.SortOption
 import com.example.data.SubtitleStyle
 import com.example.data.ThemeMode
@@ -22,13 +23,14 @@ private val Context.easyPlayerDataStore: DataStore<Preferences> by preferencesDa
 
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val accentColor: AccentColorOption = AccentColorOption.RED,
+    val accentColor: AccentColorOption = AccentColorOption.BLUE,
     val defaultDecoder: DecoderMode = DecoderMode.HW,
     val sortOption: SortOption = SortOption.DATE_NEWEST,
     val autoHideTimeoutMs: Long = 3500L,
     val doubleTapSeekSec: Int = 10,
     val subtitleStyle: SubtitleStyle = SubtitleStyle(),
     val showHiddenMedia: Boolean = false,
+    val defaultLibraryView: DefaultLibraryView = DefaultLibraryView.FOLDERS,
     val controlLayout: com.example.data.PlayerControlLayout = com.example.data.PlayerControlLayout.Default
 )
 
@@ -45,14 +47,16 @@ class PreferencesRepository(private val context: Context) {
         val SUB_COLOR_INDEX = intPreferencesKey("sub_color_index")
         val SUB_BG_ALPHA = floatPreferencesKey("sub_bg_alpha")
         val SHOW_HIDDEN = booleanPreferencesKey("show_hidden")
+        val DEFAULT_LIBRARY_VIEW = stringPreferencesKey("default_library_view")
         val CONTROL_LAYOUT = stringPreferencesKey("control_layout")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.easyPlayerDataStore.data.map { prefs ->
         val theme = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM
-        val accent = prefs[Keys.ACCENT_COLOR]?.let { runCatching { AccentColorOption.valueOf(it) }.getOrNull() } ?: AccentColorOption.RED
+        val accent = prefs[Keys.ACCENT_COLOR]?.let { runCatching { AccentColorOption.valueOf(it) }.getOrNull() } ?: AccentColorOption.BLUE
         val decoder = prefs[Keys.DEFAULT_DECODER]?.let { runCatching { DecoderMode.valueOf(it) }.getOrNull() } ?: DecoderMode.HW
         val sort = prefs[Keys.SORT_OPTION]?.let { runCatching { SortOption.valueOf(it) }.getOrNull() } ?: SortOption.DATE_NEWEST
+        val defaultView = prefs[Keys.DEFAULT_LIBRARY_VIEW]?.let { runCatching { DefaultLibraryView.valueOf(it) }.getOrNull() } ?: DefaultLibraryView.FOLDERS
         UserPreferences(
             themeMode = theme,
             accentColor = accent,
@@ -66,6 +70,7 @@ class PreferencesRepository(private val context: Context) {
                 backgroundAlpha = prefs[Keys.SUB_BG_ALPHA] ?: 0.55f
             ),
             showHiddenMedia = prefs[Keys.SHOW_HIDDEN] ?: false,
+            defaultLibraryView = defaultView,
             controlLayout = com.example.data.PlayerControlLayout.deserialize(prefs[Keys.CONTROL_LAYOUT])
         )
     }
@@ -96,6 +101,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setShowHiddenMedia(show: Boolean) {
         context.easyPlayerDataStore.edit { it[Keys.SHOW_HIDDEN] = show }
+    }
+
+    suspend fun setDefaultLibraryView(view: DefaultLibraryView) {
+        context.easyPlayerDataStore.edit { it[Keys.DEFAULT_LIBRARY_VIEW] = view.name }
     }
 
     suspend fun setSubtitleStyle(style: SubtitleStyle) {
